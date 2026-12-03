@@ -238,6 +238,47 @@ def create_app(
         fp = p.path(v["relative_path"])
         return FileResponse(fp, filename=fp.name)
 
+    @app.get("/projects/{project_id}/versions/{version_id}/waveform", dependencies=[Depends(require_auth)])
+    def get_waveform(project_id: str, version_id: str, bins: int = 800) -> dict[str, Any]:
+        import json
+        from engines.common import audio_io
+        from engines.music_intelligence.librosa_engine import compute_waveform_peaks
+
+        bins = max(64, min(2000, int(bins)))
+        p = pm.get(project_id)
+        v = p.get_version(version_id)
+        cache_p = p.path(f"analysis/waveform_{v['sha256'][:16]}_{bins}.json")
+        if cache_p.exists():
+            return json.loads(cache_p.read_text(encoding="utf-8"))
+        y, sr = audio_io.load(p.path(v["relative_path"]), mono=True)
+        wf = compute_waveform_peaks(y, sr, n_bins=bins)
+        cache_p.parent.mkdir(parents=True, exist_ok=True)
+        cache_p.write_text(json.dumps(wf), encoding="utf-8")
+        return wf
+
+    @app.post("/projects/{project_id}/versions/{version_id}/export-midi", dependencies=[Depends(require_auth)])
+    def export_midi(project_id: str, version_id: str) -> dict[str, Any]:
+        from engines.music_intelligence.midi_export import export_analysis_to_midi
+
+        p = pm.get(project_id)
+        v = p.get_version(version_id)
+        an = p.latest_analysis(version_id, "music_intelligence")
+        if not an:
+            raise HTTPException(status_code=400, detail="No music_intelligence analysis found for this version")
+        fname = f"{v['id']}_analysis.mid"
+        dest = p.path(f"exports/{fname}")
+        meta = export_analysis_to_midi(an["data"], dest)
+        meta["download_url"] = f"/projects/{project_id}/exports/{fname}"
+        return meta
+
+    @app.get("/projects/{project_id}/exports/{filename}", dependencies=[Depends(require_auth)])
+    def download_export(project_id: str, filename: str):
+        p = pm.get(project_id)
+        fp = p.path(f"exports/{filename}")
+        if not fp.is_file():
+            raise HTTPException(status_code=404, detail="Export file not found")
+        return FileResponse(fp, filename=fp.name)
+
     @app.get("/projects/{project_id}/analyses", dependencies=[Depends(require_auth)])
     def list_analyses(project_id: str, audio_version_id: str | None = None) -> list[dict[str, Any]]:
         p = pm.get(project_id)

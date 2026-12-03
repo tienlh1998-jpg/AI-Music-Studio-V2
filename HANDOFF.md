@@ -1,11 +1,11 @@
 # HANDOFF.md — AI Music Studio V2
 
-- **Timestamp:** 2026-12-03 17:05 (+07:00)
+- **Timestamp:** 2026-12-03 21:24 (+07:00)
 - **Active Agent:** Gemini 4 Neon
-- **Current Objective:** Start Phase 2 — Core Music Intelligence (`T-201`: waveform peaks, MIDI export, structure/modulation improvements; `T-202`: WaveSurfer.js + visualization UI), then Phase 3/4.
-- **Current Task ID:** `T-201`
-- **Last Completed Task:** `T-105` (Phase 1 COMPLETE & VERIFIED — 9/9 pytest passing, `npm run build` 0 errors, live FastAPI `/health` 200 OK)
-- **Last Known Working State:** Phase 0 & Phase 1 fully verified and committed. Note: npm 12 blocks Electron postinstall until `cd apps/desktop; npm install-scripts approve electron` is run.
+- **Current Objective:** Implement P0 **Music Theory Doctor** (`T-400`): Roman numerals, harmonic function, cadences, bass–chord & melody–chord compatibility with strict non-error tension guardrails, regression tests on ground-truth fixtures, API & UI auditioning.
+- **Current Task ID:** `T-400`
+- **Last Completed Task:** `T-202` (Phase 2 COMPLETE & VERIFIED — adaptive structure, waveform peaks API, MIDI export, interactive canvas UI)
+- **Last Known Working State:** Phases 0, 1, 2 verified (`11` pytest tests + `npm run build` 0 errors).
 
 ## Relevant Files
 

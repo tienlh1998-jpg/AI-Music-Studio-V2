@@ -22,12 +22,12 @@ Statuses: `TODO` | `IN_PROGRESS` | `BLOCKED` | `TESTING` | `DONE` | `VERIFIED`
 | T-104 | P0 | Desktop Shell (`apps/desktop/`) — React + TypeScript + Vite + Tailwind + Electron shell, dark workstation layout, vi/en toggle, connected to live backend | T-103 | `npm run build` succeeds; Electron/UI connects to backend, creates/opens project, imports audio, runs job, shows honest Planned states | `cd apps/desktop; npm run build` | VERIFIED |
 | T-105 | P0 | Phase 1 Verification, E2E smoke test, `PHASE_1_REPORT.md`, Git checkpoint | T-104 | All Phase 1 exit criteria verified & committed | `.\.venv\Scripts\python.exe -m pytest -v` | VERIFIED |
 
-## Phase 2 — Core Music Intelligence (Planned)
+## Phase 2 — Core Music Intelligence
 
 | ID | Priority | Description | Dependencies | Acceptance Criteria | Verification Command | Status |
 |---|---|---|---|---|---|---|
-| T-201 | P0 | Music Intelligence service + analysis cache integration + MIDI export + API endpoints | T-105 | Real audio analyzed, cached by hash+config, MIDI exported, verified on fixtures | `pytest tests/integration/test_music_intelligence.py` | TODO |
-| T-202 | P0 | Waveform + Chord/Beat/Key/Energy/Spectrogram UI workspace + real audio playback | T-201 | Import real track, play/seek/loop, view real analysis | `npm run build` | TODO |
+| T-201 | P0 | Music Intelligence service + adaptive structure + waveform peaks cache + MIDI export + API endpoints | T-105 | Real audio analyzed, cached by hash+config, structure boundary detected, MIDI exported & parsed | `.\.venv\Scripts\python.exe -m pytest tests/integration/test_music_intelligence.py -v` | VERIFIED |
+| T-202 | P0 | Interactive Canvas Waveform + Chord/Section overlay + Energy chart + MIDI export UI | T-201 | `npm run build` succeeds; click-to-seek waveform & chords wired to real audio player | `cd apps/desktop; npm run build` | VERIFIED |
 
 ## Phase 3–10 (High-Level Queue — Expand before entering each phase)
 

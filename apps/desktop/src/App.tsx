@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ApiClient, resolveConfig } from "./api";
+import { EnergyChart, WaveformData, WaveformView } from "./components/WaveformView";
 
 type NavKey =
   | "overview" | "library" | "music_intelligence" | "theory_doctor" | "stem_studio"
@@ -46,6 +47,8 @@ export function App() {
   const [jobs, setJobs] = useState<any[]>([]);
   const [activeVersion, setActiveVersion] = useState<any | null>(null);
   const [latestAnalysis, setLatestAnalysis] = useState<any | null>(null);
+  const [waveform, setWaveform] = useState<WaveformData | null>(null);
+  const [midiExportMsg, setMidiExportMsg] = useState<string | null>(null);
 
   // Audio transport state
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -104,6 +107,36 @@ export function App() {
   useEffect(() => {
     if (api && backendOk) refreshAll(api, lang);
   }, [api, backendOk, lang]);
+
+  useEffect(() => {
+    if (!api || !activeProject || !activeVersion) {
+      setWaveform(null);
+      return;
+    }
+    api
+      .get<WaveformData>(`/projects/${activeProject.id}/versions/${activeVersion.id}/waveform?bins=800`)
+      .then(setWaveform)
+      .catch(() => setWaveform(null));
+  }, [api, activeProject, activeVersion]);
+
+  const seekAndPlay = (sec: number, autoPlay = false) => {
+    if (!audioRef.current) return;
+    audioRef.current.currentTime = Math.max(0, sec);
+    setCurTime(sec);
+    if (autoPlay) audioRef.current.play().catch(() => {});
+  };
+
+  const handleExportMidi = async () => {
+    if (!api || !activeProject || !activeVersion) return;
+    try {
+      const res = await api.post<any>(`/projects/${activeProject.id}/versions/${activeVersion.id}/export-midi`);
+      setMidiExportMsg(`Exported ${res.filename} (${res.tracks} tracks, ${res.chord_events} chords, ${res.melody_notes} melody notes)`);
+      const dlUrl = `${api.cfg.apiUrl}${res.download_url}?token=${encodeURIComponent(api.cfg.apiToken)}`;
+      window.open(dlUrl, "_blank");
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
 
   const openProject = async (id: string) => {
     if (!api) return;
@@ -345,12 +378,30 @@ export function App() {
 
           {nav === "music_intelligence" && (
             <div className="card">
-              <div className="row" style={{ justifyContent: "space-between" }}>
+              <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
                 <h3 style={{ margin: 0 }}>{tr("nav.music_intelligence")}</h3>
-                <button className="btn primary" disabled={!activeProject || !activeVersion || !!activeJob} onClick={handleAnalyze}>
-                  {tr("action.analyze")}
-                </button>
+                <div className="row">
+                  <button className="btn" disabled={!latestAnalysis} onClick={handleExportMidi}>
+                    Export MIDI
+                  </button>
+                  <button className="btn primary" disabled={!activeProject || !activeVersion || !!activeJob} onClick={handleAnalyze}>
+                    {tr("action.analyze")}
+                  </button>
+                </div>
               </div>
+              {midiExportMsg && <div className="muted" style={{ marginBottom: 8, color: "var(--ok)" }}>{midiExportMsg}</div>}
+              {waveform && (
+                <div style={{ marginBottom: 12 }}>
+                  <WaveformView
+                    waveform={waveform}
+                    curTime={curTime}
+                    duration={duration || activeVersion?.duration_s || 1}
+                    chords={latestAnalysis?.data?.chords || []}
+                    sections={latestAnalysis?.data?.sections || []}
+                    onSeek={(sec) => seekAndPlay(sec, false)}
+                  />
+                </div>
+              )}
               {activeJob && (
                 <div>
                   <div className="progress-bar"><div style={{ width: `${Math.round((activeJob.progress || 0) * 100)}%` }} /></div>
@@ -385,13 +436,23 @@ export function App() {
                       <div className="muted">Runtime: {latestAnalysis.duration_s}s</div>
                     </div>
                   </div>
+                  {(latestAnalysis.data?.energy_curve?.rms_db || []).length > 0 && (
+                    <div className="card">
+                      <strong>Energy Curve (RMS dB)</strong>
+                      <div style={{ marginTop: 6 }}>
+                        <EnergyChart rmsDb={latestAnalysis.data.energy_curve.rms_db} />
+                      </div>
+                    </div>
+                  )}
                   <div className="card">
-                    <strong>Chords Timeline ({(latestAnalysis.data?.chords || []).length})</strong>
+                    <strong>Chords Timeline ({(latestAnalysis.data?.chords || []).length})</strong>{" "}
+                    <span className="muted">(click to seek & audition)</span>
                     <div className="chord-strip">
                       {(latestAnalysis.data?.chords || []).slice(0, 64).map((c: any, idx: number) => (
-                        <span key={idx} className="chord-pill" title={`${c.start}s - ${c.end}s`}>
+                        <button key={idx} className="chord-pill" style={{ cursor: "pointer", color: "var(--text)" }}
+                          onClick={() => seekAndPlay(c.start, true)} title={`${c.start}s - ${c.end}s`}>
                           {c.label} <span className="muted">{c.start}s</span>
-                        </span>
+                        </button>
                       ))}
                     </div>
                   </div>

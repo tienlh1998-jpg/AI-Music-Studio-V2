@@ -337,32 +337,37 @@ def analyze(y: np.ndarray, sr: int, config: dict | None = None, progress: Progre
 def segment_structure(y: np.ndarray, sr: int, hop: int) -> list[dict]:
     import librosa
     import scipy.ndimage
+    import scipy.signal
 
     chroma = librosa.feature.chroma_cqt(y=y, sr=sr, hop_length=hop)
     mfcc = librosa.feature.mfcc(y=y, sr=sr, hop_length=hop, n_mfcc=13)
     rms = librosa.feature.rms(y=y, hop_length=hop)
-    feat = np.vstack([librosa.util.normalize(chroma, axis=1), librosa.util.normalize(mfcc, axis=1),
-                      librosa.util.normalize(rms, axis=1) * 2])
+    rms_z = (rms - rms.mean()) / (rms.std() + 1e-9)
+    feat = np.vstack([librosa.util.normalize(chroma, axis=0), librosa.util.normalize(mfcc, axis=0),
+                      np.clip(rms_z, -3.0, 3.0) * 0.5])
     # beat-ish downsample to ~0.5 s
     step = max(1, int(0.5 * sr / hop))
     fs = librosa.util.sync(feat, np.arange(0, feat.shape[1], step), aggregate=np.median)
     dur = len(y) / sr
-    k = int(np.clip(round(dur / 20), 2, 12))
-    if fs.shape[1] <= k:
-        return []
-    # novelty-based boundaries (checkerboard on self-similarity)
+    n_frames = fs.shape[1]
+    if n_frames < 10:
+        return [{"start": 0.0, "end": round(dur, 2), "label": "A", "functional_label": None, "confidence": None}]
+    # novelty-based boundaries (adaptive checkerboard on self-similarity)
     X = librosa.util.normalize(fs, axis=0)
     ssm = X.T @ X
-    L = 8
+    L = max(3, min(8, n_frames // 6))
     kern = np.kron(np.array([[1, -1], [-1, 1]]), np.ones((L, L)))
     g = np.outer(scipy.signal.windows.gaussian(2 * L, L / 2), scipy.signal.windows.gaussian(2 * L, L / 2))
     kern = kern * g
     pad = np.pad(ssm, L, mode="edge")
     nov = np.array([np.sum(pad[i:i + 2 * L, i:i + 2 * L] * kern) for i in range(ssm.shape[0])])
     nov = scipy.ndimage.uniform_filter1d(np.maximum(nov, 0), 3)
-    peaks = librosa.util.peak_pick(nov, pre_max=8, post_max=8, pre_avg=8, post_avg=8, delta=np.std(nov) * 0.5,
-                                   wait=16)
-    bounds = [0] + sorted(int(p) for p in peaks if 4 < p < fs.shape[1] - 4) + [fs.shape[1]]
+    w = max(3, min(8, n_frames // 6))
+    wait = max(6, min(16, n_frames // 3))
+    peaks = librosa.util.peak_pick(nov, pre_max=w, post_max=w, pre_avg=w, post_avg=w,
+                                   delta=float(np.std(nov) * 0.4), wait=wait)
+    margin = max(3, L // 2)
+    bounds = [0] + sorted(int(p) for p in peaks if margin < p < n_frames - margin) + [n_frames]
     hop_s = step * hop / sr
     segs = []
     for a, b in zip(bounds[:-1], bounds[1:]):
@@ -374,17 +379,36 @@ def segment_structure(y: np.ndarray, sr: int, hop: int) -> list[dict]:
         v = s["vec"] / (np.linalg.norm(s["vec"]) + 1e-9)
         lab = None
         for li, ref in enumerate(labels):
-            if float(v @ ref) > 0.97:
+            if float(v @ ref) > 0.96:
                 lab = li
                 break
         if lab is None:
             labels.append(v)
             lab = len(labels) - 1
         s["label"] = names[lab % len(names)]
-        s["energy"] = float(s["vec"][-1])
         del s["vec"]
     return [{"start": s["start"], "end": s["end"], "label": s["label"], "functional_label": None,
              "confidence": None} for s in segs]
+
+
+def compute_waveform_peaks(y: np.ndarray, sr: int, n_bins: int = 800) -> dict[str, Any]:
+    """Compute fast min/max waveform envelope for DAW canvas visualization."""
+    if y.ndim > 1:
+        mono = y.mean(axis=1)
+    else:
+        mono = y
+    n = len(mono)
+    n_bins = max(32, min(4000, int(n_bins)))
+    if n == 0:
+        return {"duration_s": 0.0, "bins": 0, "mins": [], "maxs": []}
+    if n < n_bins:
+        vals = [round(float(v), 4) for v in mono]
+        return {"duration_s": round(n / sr, 3), "bins": n, "mins": vals, "maxs": vals}
+    trim = (n // n_bins) * n_bins
+    reshaped = mono[:trim].reshape(n_bins, -1)
+    mins = np.round(reshaped.min(axis=1), 4).tolist()
+    maxs = np.round(reshaped.max(axis=1), 4).tolist()
+    return {"duration_s": round(n / sr, 3), "bins": n_bins, "mins": mins, "maxs": maxs}
 
 
 def repetition_score(chroma: np.ndarray) -> dict:
