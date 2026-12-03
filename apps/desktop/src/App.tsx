@@ -9,7 +9,8 @@ type NavKey =
 
 const IMPLEMENTED: Set<NavKey> = new Set([
   "overview", "library", "music_intelligence", "theory_doctor", "stem_studio",
-  "vocal_doctor", "suno_studio", "comparison_lab", "engine_manager", "settings",
+  "vocal_doctor", "vietnamese_vocal", "suno_studio", "audio_editor", "mixing",
+  "mastering", "comparison_lab", "engine_manager", "settings",
 ]);
 
 const NAV_ITEMS: { key: NavKey; phase: string }[] = [
@@ -59,6 +60,13 @@ export function App() {
   const [agentMode, setAgentMode] = useState<"advisor" | "copilot" | "autopilot">("advisor");
   const [agentGoal, setAgentGoal] = useState("Phân tích & so sánh các phiên bản bài hát");
   const [agentOutput, setAgentOutput] = useState<any | null>(null);
+  const [viLyrics, setViLyrics] = useState("[Verse 1]\nChiều nay mưa rơi nhớ thương người");
+  const [viReport, setViReport] = useState<any | null>(null);
+  const [trimStart, setTrimStart] = useState(0);
+  const [trimEnd, setTrimEnd] = useState(10);
+  const [masterPreset, setMasterPreset] = useState("streaming_balanced_-14");
+  const [dspReport, setDspReport] = useState<any | null>(null);
+  const [reaperMsg, setReaperMsg] = useState<string | null>(null);
   const [waveform, setWaveform] = useState<WaveformData | null>(null);
   const [midiExportMsg, setMidiExportMsg] = useState<string | null>(null);
 
@@ -292,6 +300,51 @@ export function App() {
       setAgentOutput(await api.post<any>("/ai/agent/run", {
         project_id: activeProject.id, goal: agentGoal, mode: agentMode, version_id: activeVersion?.id,
       }));
+    } catch (e: any) { setError(e.message); }
+  };
+
+  const handleViAudit = async () => {
+    if (!api || !activeProject) return;
+    try {
+      setViReport(await api.post<any>(`/projects/${activeProject.id}/vietnamese-audit`, {
+        reference_lyrics: viLyrics, audio_version_id: activeVersion?.id, run_asr: false,
+      }));
+    } catch (e: any) { setError(e.message); }
+  };
+
+  const handleApplyTrimEdit = async () => {
+    if (!api || !activeProject || !activeVersion) return;
+    try {
+      const res = await api.post<any>(`/projects/${activeProject.id}/versions/${activeVersion.id}/edit`, {
+        ops: [
+          { op: "trim", start_s: trimStart, end_s: trimEnd },
+          { op: "fade", fade_in_s: 0.15, fade_out_s: 0.25 },
+          { op: "normalize", target_dbfs: -1.0 },
+        ],
+        label: `trim_${trimStart}_${trimEnd}s`,
+      });
+      await openProject(activeProject.id);
+      setActiveVersion(res.version);
+    } catch (e: any) { setError(e.message); }
+  };
+
+  const handleExportReaper = async () => {
+    if (!api || !activeProject) return;
+    try {
+      const res = await api.post<any>(`/projects/${activeProject.id}/export-reaper`, { include_theory_markers: true });
+      setReaperMsg(`Exported ${res.filename} (${res.tracks} tracks, ${res.markers} Theory markers)`);
+    } catch (e: any) { setError(e.message); }
+  };
+
+  const handleRenderMaster = async () => {
+    if (!api || !activeProject || !activeVersion) return;
+    try {
+      const res = await api.post<any>(`/projects/${activeProject.id}/versions/${activeVersion.id}/master`, {
+        preset: masterPreset, label: masterPreset,
+      });
+      setDspReport(res.dsp_report);
+      await openProject(activeProject.id);
+      setActiveVersion(res.version);
     } catch (e: any) { setError(e.message); }
   };
 
@@ -776,6 +829,94 @@ export function App() {
                       <div>Repair: {p.direct_repair}</div>
                     </div>
                   ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {nav === "vietnamese_vocal" && (
+            <div className="card">
+              <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                <h3 style={{ margin: 0 }}>{tr("nav.vietnamese_vocal")}</h3>
+                <button className="btn primary" disabled={!activeProject} onClick={handleViAudit}>
+                  {lang === "vi" ? "Phân tích Âm tiết & Thanh điệu" : "Analyze Vietnamese Lyrics"}
+                </button>
+              </div>
+              <textarea
+                value={viLyrics}
+                onChange={(e) => setViLyrics(e.target.value)}
+                rows={4}
+                style={{ width: "100%", background: "var(--bg)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 6, padding: 8 }}
+              />
+              {viReport && (
+                <div style={{ marginTop: 10 }}>
+                  <div className="row">
+                    <span className="badge">Syllables: {viReport.syllable_count}</span>
+                    {Object.entries(viReport.tone_distribution || {}).map(([k, v]) => (
+                      <span key={k} className="badge">{k}: {String(v)}</span>
+                    ))}
+                  </div>
+                  {(viReport.tone_melody_risks || []).map((r: any, i: number) => (
+                    <div key={i} className="card" style={{ marginTop: 8, borderColor: "var(--warn)" }}>
+                      <strong>{r.syllable} ({r.tone})</strong> — <span className="badge warn">{r.category}</span>
+                      <div>{r.explanation}</div>
+                    </div>
+                  ))}
+                  <div className="muted" style={{ marginTop: 8, fontSize: 11.5 }}>{(viReport.limitations || []).join(" ")}</div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {nav === "audio_editor" && (
+            <div className="card">
+              <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                <h3 style={{ margin: 0 }}>{tr("nav.audio_editor")} &amp; REAPER</h3>
+                <button className="btn" disabled={!activeProject} onClick={handleExportReaper}>
+                  Export REAPER (.rpp) + Markers
+                </button>
+              </div>
+              {reaperMsg && <div style={{ color: "var(--ok)", marginBottom: 8 }}>{reaperMsg}</div>}
+              {waveform && (
+                <WaveformView waveform={waveform} curTime={curTime} duration={duration || activeVersion?.duration_s || 1} onSeek={(s) => seekAndPlay(s, false)} />
+              )}
+              <div className="row" style={{ marginTop: 12 }}>
+                <label>Start (s): <input type="number" step="0.5" value={trimStart} onChange={(e) => setTrimStart(Number(e.target.value))} style={{ width: 80 }} /></label>
+                <label>End (s): <input type="number" step="0.5" value={trimEnd} onChange={(e) => setTrimEnd(Number(e.target.value))} style={{ width: 80 }} /></label>
+                <button className="btn primary" disabled={!activeProject || !activeVersion} onClick={handleApplyTrimEdit}>
+                  Non-Destructive Trim + Fade + Normalize
+                </button>
+              </div>
+            </div>
+          )}
+
+          {(nav === "mixing" || nav === "mastering") && (
+            <div className="card">
+              <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                <h3 style={{ margin: 0 }}>{tr(`nav.${nav}`)} (Permissive SciPy/NumPy DSP)</h3>
+                <div className="row">
+                  <select value={masterPreset} onChange={(e) => setMasterPreset(e.target.value)}>
+                    <option value="streaming_balanced_-14">Streaming Balanced (-14 LUFS)</option>
+                    <option value="ballad_dynamic_-16">Ballad Dynamic (-16 LUFS)</option>
+                    <option value="vocal_clean_mix">Vocal Clean Mix</option>
+                  </select>
+                  <button className="btn primary" disabled={!activeProject || !activeVersion} onClick={handleRenderMaster}>
+                    Render Non-Destructive
+                  </button>
+                </div>
+              </div>
+              {dspReport && (
+                <div className="grid-2">
+                  <div className="card">
+                    <strong>Before</strong>
+                    <div>LUFS: {dspReport.before?.integrated_lufs} | True Peak: {dspReport.before?.true_peak_dbtp} dBTP</div>
+                    <div className="muted">Clip: {dspReport.before?.clipped_samples} | Stereo: {dspReport.before?.stereo_correlation}</div>
+                  </div>
+                  <div className="card" style={{ borderColor: "var(--ok)" }}>
+                    <strong>After (Derived Version)</strong>
+                    <div>LUFS: {dspReport.after?.integrated_lufs} | True Peak: {dspReport.after?.true_peak_dbtp} dBTP</div>
+                    <div className="muted">Clip: {dspReport.after?.clipped_samples} | Stereo: {dspReport.after?.stereo_correlation}</div>
+                  </div>
                 </div>
               )}
             </div>

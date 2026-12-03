@@ -128,6 +128,30 @@ class SetProviderKeyReq(BaseModel):
     api_key: str
 
 
+class VietnameseAuditReq(BaseModel):
+    reference_lyrics: str
+    audio_version_id: str | None = None
+    run_asr: bool = False
+    asr_model: str = "tiny"
+
+
+class AudioEditReq(BaseModel):
+    ops: list[dict[str, Any]]
+    label: str = "edit"
+
+
+class MasterRenderReq(BaseModel):
+    preset: str | None = None
+    steps: list[dict[str, Any]] | None = None
+    label: str = "master"
+    export_format: str = "wav"
+
+
+class ReaperExportReq(BaseModel):
+    version_ids: list[str] | None = None
+    include_theory_markers: bool = True
+
+
 class ToggleEngineReq(BaseModel):
     enabled: bool
 
@@ -511,6 +535,98 @@ def create_app(
             )
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc))
+
+    # ------------------------------------------------------------------ Phase 6, 7, 8: Vietnamese, Audio Editor, REAPER, DSP Mixing/Mastering
+    @app.post("/projects/{project_id}/vietnamese-audit", dependencies=[Depends(require_auth)])
+    def vietnamese_audit(project_id: str, req: VietnameseAuditReq) -> dict[str, Any]:
+        from engines.vietnamese import analyze_vietnamese_vocal
+
+        p = pm.get(project_id)
+        mel_notes: list[dict[str, Any]] = []
+        audio_p = None
+        if req.audio_version_id:
+            v = p.get_version(req.audio_version_id)
+            audio_p = p.path(v["relative_path"])
+            mi = p.latest_analysis(req.audio_version_id, "music_intelligence")
+            if mi:
+                mel_notes = mi["data"].get("melody_notes") or []
+        return analyze_vietnamese_vocal(
+            reference_lyrics=req.reference_lyrics,
+            melody_notes=mel_notes,
+            audio_path=audio_p,
+            run_asr=req.run_asr,
+            asr_model=req.asr_model,
+            threads=int(settings.get("cpu_threads", 8)),
+        )
+
+    @app.post("/projects/{project_id}/versions/{version_id}/edit", status_code=201, dependencies=[Depends(require_auth)])
+    def edit_audio_version(project_id: str, version_id: str, req: AudioEditReq) -> dict[str, Any]:
+        from backend.core.utils import new_id
+        from engines.editing import render_edit_chain
+
+        p = pm.get(project_id)
+        v = p.get_version(version_id)
+        dst = p.derived_path(f"{new_id('ed_')}.wav")
+        meta = render_edit_chain(p.path(v["relative_path"]), dst, req.ops)
+        new_v = p.add_derived_version(version_id, dst, processing=req.ops, label=req.label)
+        return {"version": new_v, "edit_meta": meta}
+
+    @app.get("/reaper/detect", dependencies=[Depends(require_auth)])
+    def reaper_detect() -> dict[str, Any]:
+        from integrations.reaper import detect_reaper
+
+        return detect_reaper()
+
+    @app.post("/projects/{project_id}/export-reaper", dependencies=[Depends(require_auth)])
+    def reaper_export(project_id: str, req: ReaperExportReq) -> dict[str, Any]:
+        from integrations.reaper import export_reaper_project
+
+        p = pm.get(project_id)
+        all_v = p.list_versions()
+        selected = [v for v in all_v if not req.version_ids or v["id"] in req.version_ids]
+        tracks = [
+            {"name": f"{v['asset_name']} ({v['label']})", "file_path": str(p.path(v["relative_path"])),
+             "duration_s": v["duration_s"]}
+            for v in selected
+        ]
+        markers: list[dict[str, Any]] = []
+        tempo_bpm = 120.0
+        if selected:
+            mi = p.latest_analysis(selected[0]["id"], "music_intelligence")
+            if mi and mi["data"].get("tempo", {}).get("global_bpm"):
+                tempo_bpm = float(mi["data"]["tempo"]["global_bpm"])
+            if req.include_theory_markers:
+                th = p.latest_analysis(selected[0]["id"], "music_theory")
+                for f in (th or {}).get("data", {}).get("findings", []):
+                    markers.append({"time": f["start"], "label": f["title"], "category": f["category"]})
+        fname = f"{p.id}_session.rpp"
+        res = export_reaper_project(p.path(f"exports/{fname}"), tracks=tracks, markers=markers, tempo_bpm=tempo_bpm)
+        res["download_url"] = f"/projects/{project_id}/exports/{fname}"
+        return res
+
+    @app.get("/dsp/presets", dependencies=[Depends(require_auth)])
+    def dsp_presets() -> dict[str, Any]:
+        from engines.dsp import PRESETS
+
+        return {"presets": PRESETS}
+
+    @app.post("/projects/{project_id}/versions/{version_id}/master", status_code=201, dependencies=[Depends(require_auth)])
+    def render_master(project_id: str, version_id: str, req: MasterRenderReq) -> dict[str, Any]:
+        from backend.core.utils import new_id
+        from engines.dsp import PRESETS, render_dsp_chain
+
+        p = pm.get(project_id)
+        v = p.get_version(version_id)
+        steps = req.steps if req.steps is not None else PRESETS.get(req.preset or "streaming_balanced_-14")
+        if not steps:
+            raise HTTPException(status_code=400, detail=f"Unknown preset: {req.preset}")
+        ext = req.export_format.lower().lstrip(".")
+        if ext not in ("wav", "flac", "mp3"):
+            raise HTTPException(status_code=400, detail=f"Unsupported export format: {ext}")
+        dst = p.derived_path(f"{new_id('ms_')}.{ext}")
+        report = render_dsp_chain(p.path(v["relative_path"]), dst, steps)
+        new_v = p.add_derived_version(version_id, dst, processing=steps, label=req.label)
+        return {"version": new_v, "dsp_report": report}
 
     return app
 

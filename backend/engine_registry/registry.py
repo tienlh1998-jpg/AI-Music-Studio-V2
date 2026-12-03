@@ -216,6 +216,32 @@ def build_default_registry() -> EngineRegistry:
         health_check=_check_import("engines.vocal.doctor"),
     ))
     reg.register(EngineSpec(
+        engine_id="vi.vocal_baseline",
+        name="Vietnamese Vocal Intelligence Baseline (Tone & ASR Alignment)",
+        version="0.1.0",
+        capabilities=["vietnamese_syllables", "vietnamese_tones", "lyrics_asr_align", "tone_melody_risk"],
+        input_schema="Lyrics + Melody/ASR",
+        output_schema="AnalysisResult[vietnamese_vocal]",
+        hardware_requirements="CPU",
+        runtime_requirements="Python 3.12 (.venv) + optional envs/asr",
+        supported_platforms=["win32", "linux", "darwin"],
+        code_license="MIT (Internal)",
+        health_check=_check_import("engines.vietnamese.analyzer"),
+    ))
+    reg.register(EngineSpec(
+        engine_id="dsp.scipy_chain",
+        name="Permissive SciPy/NumPy Mixing & Mastering DSP Chain",
+        version="0.1.0",
+        capabilities=["eq", "highpass", "lowpass", "compressor", "stereo_width", "loudness_normalize", "true_peak_limiter"],
+        input_schema="AudioVersion + DSPChain",
+        output_schema="DerivedAudioVersion + BeforeAfterMetrics",
+        hardware_requirements="CPU",
+        runtime_requirements="Python 3.12 (.venv), scipy + numpy + pyloudnorm",
+        supported_platforms=["win32", "linux", "darwin"],
+        code_license="BSD-3 / MIT",
+        health_check=_check_import("engines.dsp.chain"),
+    ))
+    reg.register(EngineSpec(
         engine_id="midi.music21_pretty",
         name="Music21 & PrettyMIDI Symbolic Engine",
         version="0.1.0",

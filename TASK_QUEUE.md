@@ -47,10 +47,15 @@ Statuses: `TODO` | `IN_PROGRESS` | `BLOCKED` | `TESTING` | `DONE` | `VERIFIED`
 |---|---|---|---|---|---|---|
 | T-500 | P1 | Comparison Lab (`engines/comparison/`), Suno Studio (`integrations/suno/`), AI Producer Agent (`ai/`), API endpoints, MVP Desktop UI views & E2E test | T-300, T-400 | Multi-version compare ranks clean vs clash, loudness-match gain computed, local agent works offline, cloud blocked without opt-in, UI builds cleanly | `.\.venv\Scripts\python.exe -m pytest tests/integration/test_phase5_mvp.py -v` | VERIFIED |
 
-## Phase 6–10 (Post-MVP Roadmap)
+## Phases 6, 7 & 8 (P2) — Vietnamese Vocal, Audio Editor/REAPER & Mixing/Mastering
 
-- **T-600 (P2):** Vietnamese Vocal Intelligence (PhoWhisper/faster-whisper baseline, syllable/tone research & benchmark) — **NEXT**
-- **T-700 (P2):** Audio Editor & REAPER Integration (port V1 File-IPC + Lua bridge cleanly)
-- **T-800 (P2):** AI Mixing & Mastering Studio (permissive SciPy/NumPy DSP chain + pyloudnorm + true peak + A/B)
-- **T-900 (P3):** AI Composer & Experimental Music Lab (MIDI/MusicXML/OSMD/piano roll/algorithmic)
-- **T-1000 (P3):** Production Hardening, Security/License Audit & Windows Packaging
+| ID | Priority | Description | Dependencies | Acceptance Criteria | Verification Command | Status |
+|---|---|---|---|---|---|---|
+| T-600 | P2 | Vietnamese Vocal Intelligence (`engines/vietnamese/`): 6-tone extraction, ASR alignment, tone-melody risk heuristic & API/UI | T-500 | Extracts all 6 tones, aligns lyrics vs ASR, flags tone-melody risks honestly | `.\.venv\Scripts\python.exe -m pytest tests/unit/test_vietnamese_vocal.py -v` | VERIFIED |
+| T-700 | P2 | Non-Destructive Audio Editor (`engines/editing/`) & REAPER `.rpp` + Theory Markers exporter (`integrations/reaper/`) | T-400 | Trim/fade/normalize creates derived version; `.rpp` contains tracks + Theory markers | `.\.venv\Scripts\python.exe -m pytest tests/integration/test_phases_6_7_8.py -v` | VERIFIED |
+| T-800 | P2 | Permissive SciPy/NumPy DSP Mixing & Mastering Studio (`engines/dsp/chain.py`) + 4x True Peak Limiter + Before/After metrics | T-500 | Hits target LUFS, true peak <= -1.0 dBTP, 0 clipped samples, non-destructive | `.\.venv\Scripts\python.exe -m pytest tests/integration/test_phases_6_7_8.py -v` | VERIFIED |
+
+## Phases 9–10 (P3 Remaining)
+
+- **T-900 (P3):** AI Composer & Experimental Music Lab (chords/melody/MIDI/MusicXML/DNA-to-MIDI/Euclidean rhythm) — **NEXT**
+- **T-1000 (P3):** Production Hardening, Security/License Audit, Docs & Windows Packaging
