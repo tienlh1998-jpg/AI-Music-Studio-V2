@@ -152,6 +152,25 @@ class ReaperExportReq(BaseModel):
     include_theory_markers: bool = True
 
 
+class ComposeReq(BaseModel):
+    tonic: str = "C"
+    scale: str = "major"
+    mood: str = "ballad"
+    bpm: float = 96.0
+    bars: int = 8
+    seed: int = 42
+
+
+class DnaMidiReq(BaseModel):
+    sequence: str = "ATCGATCGTTAG"
+    bpm: float = 110.0
+
+
+class EuclideanReq(BaseModel):
+    pulses: int = 5
+    steps: int = 8
+
+
 class ToggleEngineReq(BaseModel):
     enabled: bool
 
@@ -627,6 +646,39 @@ def create_app(
         report = render_dsp_chain(p.path(v["relative_path"]), dst, steps)
         new_v = p.add_derived_version(version_id, dst, processing=steps, label=req.label)
         return {"version": new_v, "dsp_report": report}
+
+    # ------------------------------------------------------------------ Phase 9: AI Composer & Experimental Music Lab
+    @app.post("/projects/{project_id}/compose", status_code=201, dependencies=[Depends(require_auth)])
+    def compose_idea(project_id: str, req: ComposeReq) -> dict[str, Any]:
+        from engines.composition import compose_song_idea
+
+        p = pm.get(project_id)
+        out = compose_song_idea(
+            out_dir=p.path("exports"),
+            tonic=req.tonic, scale=req.scale, mood=req.mood, bpm=req.bpm, bars=req.bars, seed=req.seed,
+        )
+        out["midi_download_url"] = f"/projects/{project_id}/exports/{out['midi_filename']}"
+        if out.get("musicxml_filename"):
+            out["musicxml_download_url"] = f"/projects/{project_id}/exports/{out['musicxml_filename']}"
+        return out
+
+    @app.post("/projects/{project_id}/music-lab/dna", status_code=201, dependencies=[Depends(require_auth)])
+    def music_lab_dna(project_id: str, req: DnaMidiReq) -> dict[str, Any]:
+        from backend.core.utils import new_id
+        from engines.experimental import dna_to_midi
+
+        p = pm.get(project_id)
+        fname = f"{new_id('dna_')}.mid"
+        res = dna_to_midi(req.sequence, p.path(f"exports/{fname}"), bpm=req.bpm)
+        res["download_url"] = f"/projects/{project_id}/exports/{fname}"
+        return res
+
+    @app.post("/music-lab/euclidean", dependencies=[Depends(require_auth)])
+    def music_lab_euclidean(req: EuclideanReq) -> dict[str, Any]:
+        from engines.experimental import euclidean_rhythm
+
+        pat = euclidean_rhythm(req.pulses, req.steps)
+        return {"pulses": req.pulses, "steps": req.steps, "pattern": pat, "notation": "".join("x" if b else "." for b in pat)}
 
     return app
 

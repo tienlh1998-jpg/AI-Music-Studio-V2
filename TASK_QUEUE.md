@@ -55,7 +55,9 @@ Statuses: `TODO` | `IN_PROGRESS` | `BLOCKED` | `TESTING` | `DONE` | `VERIFIED`
 | T-700 | P2 | Non-Destructive Audio Editor (`engines/editing/`) & REAPER `.rpp` + Theory Markers exporter (`integrations/reaper/`) | T-400 | Trim/fade/normalize creates derived version; `.rpp` contains tracks + Theory markers | `.\.venv\Scripts\python.exe -m pytest tests/integration/test_phases_6_7_8.py -v` | VERIFIED |
 | T-800 | P2 | Permissive SciPy/NumPy DSP Mixing & Mastering Studio (`engines/dsp/chain.py`) + 4x True Peak Limiter + Before/After metrics | T-500 | Hits target LUFS, true peak <= -1.0 dBTP, 0 clipped samples, non-destructive | `.\.venv\Scripts\python.exe -m pytest tests/integration/test_phases_6_7_8.py -v` | VERIFIED |
 
-## Phases 9–10 (P3 Remaining)
+## Phases 9–10 (P3) — Composer, Experimental Lab & Production Hardening
 
-- **T-900 (P3):** AI Composer & Experimental Music Lab (chords/melody/MIDI/MusicXML/DNA-to-MIDI/Euclidean rhythm) — **NEXT**
-- **T-1000 (P3):** Production Hardening, Security/License Audit, Docs & Windows Packaging
+| ID | Priority | Description | Dependencies | Acceptance Criteria | Verification Command | Status |
+|---|---|---|---|---|---|---|
+| T-900 | P3 | AI Composer (`engines/composition/`: MIDI, MusicXML, legal WAV synth, lyric singability) & Experimental Music Lab (`engines/experimental/`: DNA-to-MIDI, Text-to-MIDI, Euclidean rhythm) + API & UI (16/16 modules) | T-500 | Generates valid `.mid`, `.musicxml`, `.wav` preview; all 16 UI modules live & build cleanly | `.\.venv\Scripts\python.exe -m pytest tests/unit/test_phase9_composer_lab.py -v` | VERIFIED |
+| T-1000 | P3 | Production Hardening: automated Security/License/Hygiene audit (`scripts/audit_release.py`), User Guide (VI), Developer Guide & Final Verification Report | T-900 | `audit_release.py` passes (`issues: []`), `26/26 pytest PASSED`, `npm run build` 0 errors | `.\.venv\Scripts\python.exe scripts/audit_release.py` | VERIFIED |

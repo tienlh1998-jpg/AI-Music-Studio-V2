@@ -9,8 +9,8 @@ type NavKey =
 
 const IMPLEMENTED: Set<NavKey> = new Set([
   "overview", "library", "music_intelligence", "theory_doctor", "stem_studio",
-  "vocal_doctor", "vietnamese_vocal", "suno_studio", "audio_editor", "mixing",
-  "mastering", "comparison_lab", "engine_manager", "settings",
+  "vocal_doctor", "vietnamese_vocal", "composer", "suno_studio", "audio_editor",
+  "mixing", "mastering", "comparison_lab", "music_lab", "engine_manager", "settings",
 ]);
 
 const NAV_ITEMS: { key: NavKey; phase: string }[] = [
@@ -67,6 +67,9 @@ export function App() {
   const [masterPreset, setMasterPreset] = useState("streaming_balanced_-14");
   const [dspReport, setDspReport] = useState<any | null>(null);
   const [reaperMsg, setReaperMsg] = useState<string | null>(null);
+  const [composeResult, setComposeResult] = useState<any | null>(null);
+  const [dnaSeq, setDnaSeq] = useState("ATCGATCGTTAGGCTA");
+  const [labResult, setLabResult] = useState<any | null>(null);
   const [waveform, setWaveform] = useState<WaveformData | null>(null);
   const [midiExportMsg, setMidiExportMsg] = useState<string | null>(null);
 
@@ -345,6 +348,26 @@ export function App() {
       setDspReport(res.dsp_report);
       await openProject(activeProject.id);
       setActiveVersion(res.version);
+    } catch (e: any) { setError(e.message); }
+  };
+
+  const handleCompose = async () => {
+    if (!api || !activeProject) return;
+    try {
+      setComposeResult(await api.post<any>(`/projects/${activeProject.id}/compose`, {
+        tonic: "C", scale: "major", mood: "ballad", bpm: 96, bars: 8, seed: Math.floor(Math.random() * 10000),
+      }));
+    } catch (e: any) { setError(e.message); }
+  };
+
+  const handleMusicLab = async () => {
+    if (!api || !activeProject) return;
+    try {
+      const [dna, euc] = await Promise.all([
+        api.post<any>(`/projects/${activeProject.id}/music-lab/dna`, { sequence: dnaSeq, bpm: 112 }),
+        api.post<any>("/music-lab/euclidean", { pulses: 5, steps: 8 }),
+      ]);
+      setLabResult({ dna, euc });
     } catch (e: any) { setError(e.message); }
   };
 
@@ -917,6 +940,41 @@ export function App() {
                     <div>LUFS: {dspReport.after?.integrated_lufs} | True Peak: {dspReport.after?.true_peak_dbtp} dBTP</div>
                     <div className="muted">Clip: {dspReport.after?.clipped_samples} | Stereo: {dspReport.after?.stereo_correlation}</div>
                   </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {nav === "composer" && (
+            <div className="card">
+              <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                <h3 style={{ margin: 0 }}>{tr("nav.composer")} (MIDI + MusicXML + Preview)</h3>
+                <button className="btn primary" disabled={!activeProject} onClick={handleCompose}>
+                  {lang === "vi" ? "Tạo ý tưởng MIDI & MusicXML" : "Generate MIDI & MusicXML"}
+                </button>
+              </div>
+              {composeResult && (
+                <div className="card">
+                  <div><strong>{composeResult.tonic} {composeResult.scale}</strong> @ {composeResult.bpm} BPM — {composeResult.bars} bars, {composeResult.melody_notes} melody notes</div>
+                  <div className="muted" style={{ marginTop: 4 }}>MIDI: {composeResult.midi_filename} | MusicXML: {composeResult.musicxml_filename}</div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {nav === "music_lab" && (
+            <div className="card">
+              <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                <h3 style={{ margin: 0 }}>{tr("nav.music_lab")} (DNA-to-MIDI &amp; Euclidean Rhythm)</h3>
+                <button className="btn primary" disabled={!activeProject} onClick={handleMusicLab}>Generate Lab MIDI</button>
+              </div>
+              <div className="row" style={{ marginBottom: 10 }}>
+                <label>DNA Sequence: <input value={dnaSeq} onChange={(e) => setDnaSeq(e.target.value)} style={{ minWidth: 260 }} /></label>
+              </div>
+              {labResult && (
+                <div className="card">
+                  <div><strong>DNA-to-MIDI:</strong> {labResult.dna.filename} ({labResult.dna.notes} notes from {labResult.dna.bases} bases)</div>
+                  <div style={{ marginTop: 6 }}><strong>Euclidean E(5,8):</strong> <code>{labResult.euc.notation}</code></div>
                 </div>
               )}
             </div>
