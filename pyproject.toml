@@ -1,0 +1,10 @@
+[project]
+name = "ai-music-studio-v2"
+version = "0.1.0"
+description = "AI Music Studio V2 — Local-first Music Intelligence Workstation"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-ra"

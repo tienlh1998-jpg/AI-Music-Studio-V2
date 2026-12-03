@@ -1,11 +1,11 @@
 # HANDOFF.md — AI Music Studio V2
 
-- **Timestamp:** 2026-12-03 16:53 (+07:00)
-- **Active Agent:** Gemini 4 Neon (taking over from Claude Opus 5.5)
-- **Current Objective:** Recover & verify Opus's Phase 0 work, create continuity checkpoint, run real engine benchmarks, complete Phase 0 deliverables, then proceed into Phase 1.
-- **Current Task ID:** `T-001` (Continuity checkpoint + initial Git commit)
-- **Last Completed Task:** Workspace inspection & recovery inventory
-- **Last Known Working State:** 3 Python envs installed (`.venv`, `envs/separation`, `envs/asr`), 16 deterministic audio/MIDI fixtures generated in `tests/fixtures/generated/`.
+- **Timestamp:** 2026-12-03 16:59 (+07:00)
+- **Active Agent:** Gemini 4 Neon
+- **Current Objective:** Execute Phase 1 — Application Foundation (`T-101` Engine Registry, `T-102` Job Manager, `T-103` FastAPI Backend, `T-104` Desktop Shell, `T-105` Verification).
+- **Current Task ID:** `T-101`
+- **Last Completed Task:** `T-005` (Phase 0 COMPLETE & VERIFIED — 6/6 pytest passing, benchmarks recorded in `benchmarks/phase0_results.json`)
+- **Last Known Working State:** Phase 0 verified and committed; all 7 core modules tested on real fixtures; `pyloudnorm` error 0.000 LUFS; `librosa_engine` 100% chord accuracy on C major fixture.
 
 ## Relevant Files
 

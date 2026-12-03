@@ -1,0 +1,151 @@
+{
+  "timestamp": "2026-12-03 16:57:26",
+  "librosa_engine": {
+    "engine": "mi.librosa_baseline",
+    "version": "0.1.0",
+    "tests": {
+      "tempo_click_tracks": [
+        {
+          "fixture": "click_60bpm.wav",
+          "expected_bpm": 60,
+          "estimated_bpm": 60.09,
+          "abs_err": 0.09,
+          "octave_invariant_err": 0.09,
+          "beats_detected": 15,
+          "expected_beats": 16,
+          "time_s": 2.998
+        },
+        {
+          "fixture": "click_90bpm.wav",
+          "expected_bpm": 90,
+          "estimated_bpm": 89.1,
+          "abs_err": 0.9,
+          "octave_invariant_err": 0.9,
+          "beats_detected": 22,
+          "expected_beats": 24,
+          "time_s": 1.085
+        },
+        {
+          "fixture": "click_120bpm.wav",
+          "expected_bpm": 120,
+          "estimated_bpm": 117.45,
+          "abs_err": 2.55,
+          "octave_invariant_err": 2.55,
+          "beats_detected": 29,
+          "expected_beats": 32,
+          "time_s": 1.111
+        }
+      ],
+      "prog_C_major": {
+        "expected_key": "C major",
+        "estimated_key": "C major",
+        "key_confidence": 0.893,
+        "chord_frame_accuracy": 1.0,
+        "unique_chords_detected": [
+          "Am",
+          "C",
+          "F",
+          "G"
+        ],
+        "bass_notes_count": 8,
+        "time_s": 7.022,
+        "peak_python_mb": 85.09,
+        "rss_mb": 303.7
+      },
+      "modulation_C_to_D": {
+        "local_keys": [
+          {
+            "start": 0.0,
+            "end": 6.990748299319728,
+            "tonic": "C",
+            "mode": "major",
+            "confidence": 0.909
+          },
+          {
+            "start": 6.987664399092971,
+            "end": 19.690521541950112,
+            "tonic": "G",
+            "mode": "major",
+            "confidence": 0.685
+          }
+        ],
+        "time_s": 2.036
+      },
+      "vocal_contour_pyin": {
+        "expected_notes": 5,
+        "detected_notes": 8,
+        "matched_notes": 5,
+        "expected_detune_cents": 40.0,
+        "measured_detune_cents": 40.0,
+        "time_s": 0.831
+      },
+      "structure_AB": {
+        "expected_boundary_s": 8.5,
+        "detected_sections": [
+          {
+            "start": 0.0,
+            "end": 17.0,
+            "label": "A",
+            "functional_label": null,
+            "confidence": null
+          }
+        ],
+        "time_s": 2.224
+      }
+    }
+  },
+  "loudness_dsp": {
+    "engine": "pyloudnorm+numpy",
+    "tests": {
+      "noise_23lufs.wav": {
+        "expected_lufs": -23.0,
+        "measured_lufs": -23.0,
+        "abs_err": 0.0,
+        "time_s": 0.0237
+      },
+      "noise_14lufs.wav": {
+        "expected_lufs": -14.0,
+        "measured_lufs": -14.0,
+        "abs_err": 0.0,
+        "time_s": 0.0231
+      },
+      "clipped.wav": {
+        "clipped_samples": 75480,
+        "detected": true
+      },
+      "stereo_phase_inverted.wav": {
+        "expected_corr": -1.0,
+        "measured_corr": -1.0
+      }
+    }
+  },
+  "theory_midi": {
+    "engine": "music21+pretty_midi+mido",
+    "midi_notes_exact_match": true,
+    "mido_tracks": 2,
+    "roman_numerals_I_V_vi_IV": [
+      "I",
+      "V",
+      "vi",
+      "IV"
+    ],
+    "roman_match": true,
+    "time_s": 0.023
+  },
+  "asr_env_smoke": {
+    "env": "envs/asr",
+    "status": "OK",
+    "returncode": 0,
+    "time_s": 0.431,
+    "stdout": "{\"faster_whisper\": \"1.2.1\", \"ctranslate2\": \"4.9.1\", \"cpu_compute_types\": [\"int8_float32\", \"int16\", \"float32\", \"int8\"], \"ort_providers\": [\"AzureExecutionProvider\", \"CPUExecutionProvider\"]}",
+    "stderr": ""
+  },
+  "separation_env_smoke": {
+    "env": "envs/separation",
+    "status": "OK",
+    "returncode": 0,
+    "time_s": 1.57,
+    "stdout": "{\"torch\": \"2.15.0+cpu\", \"cuda\": false, \"threads\": 10, \"demucs_import\": true, \"fft_ms\": 1.64}",
+    "stderr": ""
+  }
+}

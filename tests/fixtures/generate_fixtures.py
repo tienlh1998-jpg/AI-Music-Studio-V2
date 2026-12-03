@@ -210,11 +210,12 @@ def main(out: Path) -> dict:
     pink = np.convolve(w, np.ones(8) / 8, mode="same")
     meter = pyln.Meter(SR)
     for target in (-23.0, -14.0):
-        cur = meter.integrated_loudness(pink)
-        yy = pyln.normalize.loudness(pink, cur, target)
+        stereo_pink = np.stack([pink, pink], axis=1)
+        cur = meter.integrated_loudness(stereo_pink)
+        yy = pyln.normalize.loudness(stereo_pink, cur, target)
         if np.max(np.abs(yy)) >= 1.0:
             yy = yy / np.max(np.abs(yy)) * 0.99
-        name = write(out, f"noise_{int(abs(target))}lufs.wav", np.stack([yy, yy], axis=1), subtype="FLOAT")
+        name = write(out, f"noise_{int(abs(target))}lufs.wav", yy, subtype="FLOAT")
         gt["fixtures"][name] = {"integrated_lufs": round(meter.integrated_loudness(yy), 2)}
 
     # 11. Two-section song (structure): A (soft pad) then B (pad + clicks + bass, louder)

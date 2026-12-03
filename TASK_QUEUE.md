@@ -6,11 +6,11 @@ Statuses: `TODO` | `IN_PROGRESS` | `BLOCKED` | `TESTING` | `DONE` | `VERIFIED`
 
 | ID | Priority | Description | Dependencies | Acceptance Criteria | Verification Command | Status |
 |---|---|---|---|---|---|---|
-| T-001 | P0 | Continuity checkpoint + `.gitignore` + initial safe Git commit | — | Continuity files exist; `.venv/`, `envs/`, `_reference/`, generated fixtures excluded from git | `git status --short` | IN_PROGRESS |
-| T-002 | P0 | Verify Opus code (`config`, `utils`, `manager`, `music`, `audio_io`, `librosa_engine`, `generate_fixtures`) with real unit/smoke tests + fix bugs | T-001 | All unit + real-audio smoke tests pass; missing `__init__.py` added if needed | `.\.venv\Scripts\python.exe -m pytest tests/unit/ -v` | TODO |
-| T-003 | P0 | Run real benchmarks on `librosa_engine`, `pyloudnorm`, `music21`, `pretty_midi`, `demucs` (CPU), `faster-whisper` (CPU) | T-002 | Measured timing, accuracy vs ground truth, RAM usage saved in `docs/reports/BENCHMARK_REPORT.md` | `.\.venv\Scripts\python.exe benchmarks/run_phase0_benchmarks.py` | TODO |
-| T-004 | P0 | Write `docs/reports/OPUS_RECOVERY_REPORT.md` | T-002, T-003 | Full honest report of verified/broken/incomplete work & test results | `Test-Path docs/reports/OPUS_RECOVERY_REPORT.md` | TODO |
-| T-005 | P0 | Complete Phase 0 deliverables: `ENVIRONMENT_REPORT.md`, `ENGINE_COMPARISON_MATRIX.md`, `DEPENDENCY_MATRIX.md`, `LICENSE_MATRIX.md`, `PRODUCT_REQUIREMENTS.md`, `ARCHITECTURE.md`, `ENGINE_REGISTRY.md`, `THIRD_PARTY_LICENSES.md`, `CHANGELOG.md`, `README.md`, ADRs (0001–0004), `PHASE_0_REPORT.md` | T-003, T-004 | All Phase 0 documents present, grounded in measured evidence, committed | `git log -1 --stat` | TODO |
+| T-001 | P0 | Continuity checkpoint + `.gitignore` + initial safe Git commit | — | Continuity files exist; `.venv/`, `envs/`, `_reference/`, generated fixtures excluded from git | `git status --short` | VERIFIED |
+| T-002 | P0 | Verify Opus code (`config`, `utils`, `manager`, `music`, `audio_io`, `librosa_engine`, `generate_fixtures`) with real unit/smoke tests + fix bugs | T-001 | All unit + real-audio smoke tests pass; missing `__init__.py` added if needed | `.\.venv\Scripts\python.exe -m pytest tests/unit/ -v` | VERIFIED |
+| T-003 | P0 | Run real benchmarks on `librosa_engine`, `pyloudnorm`, `music21`, `pretty_midi`, `demucs` (CPU), `faster-whisper` (CPU) | T-002 | Measured timing, accuracy vs ground truth, RAM usage saved in `docs/reports/BENCHMARK_REPORT.md` | `.\.venv\Scripts\python.exe benchmarks/run_phase0_benchmarks.py` | VERIFIED |
+| T-004 | P0 | Write `docs/reports/OPUS_RECOVERY_REPORT.md` | T-002, T-003 | Full honest report of verified/broken/incomplete work & test results | `Test-Path docs/reports/OPUS_RECOVERY_REPORT.md` | VERIFIED |
+| T-005 | P0 | Complete Phase 0 deliverables: `ENVIRONMENT_REPORT.md`, `ENGINE_COMPARISON_MATRIX.md`, `DEPENDENCY_MATRIX.md`, `LICENSE_MATRIX.md`, `PRODUCT_REQUIREMENTS.md`, `ARCHITECTURE.md`, `ENGINE_REGISTRY.md`, `THIRD_PARTY_LICENSES.md`, `CHANGELOG.md`, `README.md`, ADRs (0001–0004), `PHASE_0_REPORT.md` | T-003, T-004 | All Phase 0 documents present, grounded in measured evidence, committed | `git log -1 --stat` | VERIFIED |
 
 ## Phase 1 — Application Foundation
 
