@@ -1,0 +1,41 @@
+# TASK_QUEUE.md — AI Music Studio V2
+
+Statuses: `TODO` | `IN_PROGRESS` | `BLOCKED` | `TESTING` | `DONE` | `VERIFIED`
+
+## Phase 0 — Recovery, Research, Environment & Architecture
+
+| ID | Priority | Description | Dependencies | Acceptance Criteria | Verification Command | Status |
+|---|---|---|---|---|---|---|
+| T-001 | P0 | Continuity checkpoint + `.gitignore` + initial safe Git commit | — | Continuity files exist; `.venv/`, `envs/`, `_reference/`, generated fixtures excluded from git | `git status --short` | IN_PROGRESS |
+| T-002 | P0 | Verify Opus code (`config`, `utils`, `manager`, `music`, `audio_io`, `librosa_engine`, `generate_fixtures`) with real unit/smoke tests + fix bugs | T-001 | All unit + real-audio smoke tests pass; missing `__init__.py` added if needed | `.\.venv\Scripts\python.exe -m pytest tests/unit/ -v` | TODO |
+| T-003 | P0 | Run real benchmarks on `librosa_engine`, `pyloudnorm`, `music21`, `pretty_midi`, `demucs` (CPU), `faster-whisper` (CPU) | T-002 | Measured timing, accuracy vs ground truth, RAM usage saved in `docs/reports/BENCHMARK_REPORT.md` | `.\.venv\Scripts\python.exe benchmarks/run_phase0_benchmarks.py` | TODO |
+| T-004 | P0 | Write `docs/reports/OPUS_RECOVERY_REPORT.md` | T-002, T-003 | Full honest report of verified/broken/incomplete work & test results | `Test-Path docs/reports/OPUS_RECOVERY_REPORT.md` | TODO |
+| T-005 | P0 | Complete Phase 0 deliverables: `ENVIRONMENT_REPORT.md`, `ENGINE_COMPARISON_MATRIX.md`, `DEPENDENCY_MATRIX.md`, `LICENSE_MATRIX.md`, `PRODUCT_REQUIREMENTS.md`, `ARCHITECTURE.md`, `ENGINE_REGISTRY.md`, `THIRD_PARTY_LICENSES.md`, `CHANGELOG.md`, `README.md`, ADRs (0001–0004), `PHASE_0_REPORT.md` | T-003, T-004 | All Phase 0 documents present, grounded in measured evidence, committed | `git log -1 --stat` | TODO |
+
+## Phase 1 — Application Foundation
+
+| ID | Priority | Description | Dependencies | Acceptance Criteria | Verification Command | Status |
+|---|---|---|---|---|---|---|
+| T-101 | P0 | Engine Registry (`backend/engine_registry/`) with discovery, health checks, capability metadata, license/env info | T-005 | Registry discovers & validates core + isolated engines; unit tests pass | `.\.venv\Scripts\python.exe -m pytest tests/unit/test_engine_registry.py -v` | TODO |
+| T-102 | P0 | Job Manager (`backend/task_manager/`) with queue, priorities, progress, cancel, retry, timeout, SQLite persistence, CPU/heavy concurrency limits | T-005 | Real background job executes, reports honest progress, cancels cleanly, persists across restart | `.\.venv\Scripts\python.exe -m pytest tests/unit/test_task_manager.py -v` | TODO |
+| T-103 | P0 | FastAPI Local Backend (`backend/api/`) — loopback bind, bearer auth, i18n (`vi`/`en`), projects, assets, audio streaming, jobs, engines, settings, health | T-101, T-102 | Integration tests pass via `httpx` TestClient: create/reopen project, import audio, run real job, handle errors | `.\.venv\Scripts\python.exe -m pytest tests/integration/test_api.py -v` | TODO |
+| T-104 | P0 | Desktop Shell (`apps/desktop/`) — React + TypeScript + Vite + Tailwind + Electron shell, dark workstation layout, vi/en toggle, connected to live backend | T-103 | `npm run build` succeeds; Electron/UI connects to backend, creates/opens project, imports audio, runs job, shows honest Planned states | `cd apps/desktop; npm run build` | TODO |
+| T-105 | P0 | Phase 1 Verification, E2E smoke test, `PHASE_1_REPORT.md`, Git checkpoint | T-104 | All Phase 1 exit criteria verified & committed | `.\.venv\Scripts\python.exe -m pytest -v` | TODO |
+
+## Phase 2 — Core Music Intelligence (Planned)
+
+| ID | Priority | Description | Dependencies | Acceptance Criteria | Verification Command | Status |
+|---|---|---|---|---|---|---|
+| T-201 | P0 | Music Intelligence service + analysis cache integration + MIDI export + API endpoints | T-105 | Real audio analyzed, cached by hash+config, MIDI exported, verified on fixtures | `pytest tests/integration/test_music_intelligence.py` | TODO |
+| T-202 | P0 | Waveform + Chord/Beat/Key/Energy/Spectrogram UI workspace + real audio playback | T-201 | Import real track, play/seek/loop, view real analysis | `npm run build` | TODO |
+
+## Phase 3–10 (High-Level Queue — Expand before entering each phase)
+
+- **T-300 (P1):** Stem Separation Studio (`demucs` worker + quality check) & Vocal Doctor (`pYIN` pitch/vibrato/timing)
+- **T-400 (P0):** Music Theory Doctor (rule engine, Roman numerals, harmony/melody/bass compatibility, dissonance classification, regression fixtures)
+- **T-500 (P1):** AI Producer Agent (multi-provider, tool registry, Advisor/Copilot/Autopilot, security boundaries) & Suno Production Studio + Comparison Lab (MVP)
+- **T-600 (P2):** Vietnamese Vocal Intelligence (PhoWhisper/faster-whisper baseline, syllable/tone research & benchmark)
+- **T-700 (P2):** Audio Editor & REAPER Integration (port V1 File-IPC + Lua bridge cleanly)
+- **T-800 (P2):** AI Mixing & Mastering Studio (permissive SciPy/NumPy DSP chain + pyloudnorm + true peak + A/B)
+- **T-900 (P3):** AI Composer & Experimental Music Lab (MIDI/MusicXML/OSMD/piano roll/algorithmic)
+- **T-1000 (P3):** Production Hardening, Security/License Audit & Windows Packaging

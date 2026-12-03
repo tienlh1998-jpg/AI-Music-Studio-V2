@@ -1,0 +1,61 @@
+# Python environments & caches
+.venv/
+envs/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Reference clone (V1) — never commit
+_reference/
+
+# Node / Desktop build artifacts
+node_modules/
+apps/desktop/dist/
+apps/desktop/release/
+apps/desktop/out/
+*.tsbuildinfo
+
+# Local data, DBs, logs, backups, temp
+data/
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.log
+tmp/
+.ams_tmp/
+
+# Generated audio fixtures, media, exports, model weights
+tests/fixtures/generated/
+models/
+*.wav
+*.mp3
+*.flac
+*.m4a
+*.ogg
+*.opus
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
+*.bin
+*.sf2
+
+# Secrets & local env
+.env
+.env.*
+*.key
+*.pem
+secrets.json
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
