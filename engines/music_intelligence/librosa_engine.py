@@ -271,11 +271,21 @@ def analyze(y: np.ndarray, sr: int, config: dict | None = None, progress: Progre
         warnings.append("Meter/downbeat estimate low confidence (heuristic baseline)")
 
     progress(0.35, "Chroma, key, chords")
+    from scipy.signal import butter, sosfiltfilt
+
     chroma = librosa.feature.chroma_cqt(y=y_h, sr=sr, hop_length=hop)
     ctimes = librosa.frames_to_time(np.arange(chroma.shape[1]), sr=sr, hop_length=hop)
     out["key"] = estimate_key(chroma)
     out["local_keys"] = local_keys(chroma, ctimes)
-    chroma_s = librosa.decompose.nn_filter(chroma, aggregate=np.median, metric="cosine") if chroma.shape[1] > 20 else chroma
+    # High-pass (>200 Hz) for chord recognition so bass-register clashes don't overwrite upper harmony
+    sos_hi = butter(4, 200, btype="high", fs=sr, output="sos")
+    y_upper = sosfiltfilt(sos_hi, y_h).astype(np.float32)
+    chroma_upper = librosa.feature.chroma_cqt(y=y_upper, sr=sr, hop_length=hop, fmin=librosa.note_to_hz("C3"), n_octaves=5)
+    chroma_s = (
+        librosa.decompose.nn_filter(chroma_upper, aggregate=np.median, metric="cosine")
+        if chroma_upper.shape[1] > 20
+        else chroma_upper
+    )
     out["chords"] = chord_timeline(chroma_s, ctimes)
     # downsampled chromagram for visualization (~10 fps)
     step = max(1, int(round(0.1 * sr / hop)))

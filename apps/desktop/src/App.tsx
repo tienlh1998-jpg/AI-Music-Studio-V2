@@ -8,7 +8,7 @@ type NavKey =
   | "mixing" | "mastering" | "comparison_lab" | "music_lab" | "engine_manager" | "settings";
 
 const IMPLEMENTED: Set<NavKey> = new Set([
-  "overview", "library", "music_intelligence", "engine_manager", "settings",
+  "overview", "library", "music_intelligence", "theory_doctor", "engine_manager", "settings",
 ]);
 
 const NAV_ITEMS: { key: NavKey; phase: string }[] = [
@@ -47,6 +47,8 @@ export function App() {
   const [jobs, setJobs] = useState<any[]>([]);
   const [activeVersion, setActiveVersion] = useState<any | null>(null);
   const [latestAnalysis, setLatestAnalysis] = useState<any | null>(null);
+  const [theoryAudit, setTheoryAudit] = useState<any | null>(null);
+  const [theoryGenre, setTheoryGenre] = useState("pop");
   const [waveform, setWaveform] = useState<WaveformData | null>(null);
   const [midiExportMsg, setMidiExportMsg] = useState<string | null>(null);
 
@@ -146,7 +148,8 @@ export function App() {
       if (p.versions?.length) setActiveVersion(p.versions[0]);
       else setActiveVersion(null);
       const an = await api.get<any[]>(`/projects/${id}/analyses`);
-      setLatestAnalysis(an[0] || null);
+      setLatestAnalysis(an.find((a) => a.analysis_type === "music_intelligence") || null);
+      setTheoryAudit(an.find((a) => a.analysis_type === "music_theory") || null);
       setError(null);
     } catch (e: any) {
       setError(e.message);
@@ -193,6 +196,33 @@ export function App() {
         setJobs((prev) => [cur, ...prev.filter((j) => j.id !== cur.id)]);
         if (cur.status === "succeeded") {
           setLatestAnalysis(cur.result?.analysis || null);
+          await openProject(activeProject.id);
+          break;
+        }
+        if (cur.status === "failed" || cur.status === "cancelled" || cur.status === "timeout") {
+          setError(cur.error || cur.message);
+          break;
+        }
+      }
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+
+  const handleTheoryAudit = async () => {
+    if (!api || !activeProject || !activeVersion) return;
+    try {
+      const job = await api.post<any>(`/projects/${activeProject.id}/theory-audit`, {
+        audio_version_id: activeVersion.id,
+        genre: theoryGenre,
+      });
+      setJobs((prev) => [job, ...prev]);
+      for (let i = 0; i < 300; i++) {
+        await new Promise((r) => setTimeout(r, 400));
+        const cur = await api.get<any>(`/jobs/${job.id}`);
+        setJobs((prev) => [cur, ...prev.filter((j) => j.id !== cur.id)]);
+        if (cur.status === "succeeded") {
+          setTheoryAudit(cur.result?.analysis || null);
           await openProject(activeProject.id);
           break;
         }
@@ -463,6 +493,105 @@ export function App() {
                     </div>
                   )}
                 </div>
+              )}
+            </div>
+          )}
+
+          {nav === "theory_doctor" && (
+            <div className="card">
+              <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                <h3 style={{ margin: 0 }}>{tr("nav.theory_doctor")}</h3>
+                <div className="row">
+                  <select value={theoryGenre} onChange={(e) => setTheoryGenre(e.target.value)}>
+                    <option value="pop">Pop / Ballad</option>
+                    <option value="jazz">Jazz / R&B</option>
+                    <option value="rock">Rock / Indie</option>
+                    <option value="edm">EDM</option>
+                  </select>
+                  <button className="btn primary" disabled={!activeProject || !activeVersion || !!activeJob} onClick={handleTheoryAudit}>
+                    {lang === "vi" ? "Kiểm định Nhạc lý" : "Run Theory Audit"}
+                  </button>
+                </div>
+              </div>
+              {waveform && (
+                <div style={{ marginBottom: 12 }}>
+                  <WaveformView
+                    waveform={waveform}
+                    curTime={curTime}
+                    duration={duration || activeVersion?.duration_s || 1}
+                    chords={latestAnalysis?.data?.chords || []}
+                    markers={(theoryAudit?.data?.findings || []).map((f: any) => ({
+                      start: f.start,
+                      end: f.end,
+                      label: f.title,
+                      color: f.category === "intentional_musical_tension" ? "rgba(79,140,255,0.22)" : "rgba(231,76,60,0.32)",
+                    }))}
+                    onSeek={(sec) => seekAndPlay(sec, false)}
+                  />
+                </div>
+              )}
+              {!theoryAudit ? (
+                <p className="muted">
+                  {lang === "vi"
+                    ? "Chưa có báo cáo nhạc lý. Chọn bài hát và nhấn Kiểm định Nhạc lý."
+                    : "No theory audit yet. Select a track and click Run Theory Audit."}
+                </p>
+              ) : (
+                <>
+                  <div className="row" style={{ marginBottom: 10 }}>
+                    <span className="badge">Key: {theoryAudit.data?.key?.tonic} {theoryAudit.data?.key?.mode}</span>
+                    <span className="badge err">Technical Issues: {theoryAudit.data?.summary?.technical_issue_count ?? 0}</span>
+                    <span className="badge ok">Intentional Tension: {theoryAudit.data?.summary?.by_category?.intentional_musical_tension ?? 0}</span>
+                    <span className="badge warn">Needs Review: {theoryAudit.data?.summary?.by_category?.needs_human_review ?? 0}</span>
+                  </div>
+                  <div className="card">
+                    <strong>Roman Progression</strong>
+                    <div className="chord-strip">
+                      {(theoryAudit.data?.roman_progression || []).slice(0, 48).map((r: any, i: number) => (
+                        <button key={i} className="chord-pill" style={{ cursor: "pointer", color: "var(--text)" }}
+                          onClick={() => seekAndPlay(r.start, true)}>
+                          {r.roman} <span className="muted">({r.label})</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {(theoryAudit.data?.findings || []).length === 0 ? (
+                    <div className="card" style={{ borderColor: "var(--ok)" }}>
+                      {lang === "vi" ? "Không phát hiện xung đột hòa âm/giai điệu nào đáng lo ngại." : "No harmony or melody conflicts detected."}
+                    </div>
+                  ) : (
+                    (theoryAudit.data?.findings || []).map((f: any) => (
+                      <div key={f.id} className="card" style={{ borderColor: f.category === "intentional_musical_tension" ? "var(--accent)" : "var(--warn)" }}>
+                        <div className="row" style={{ justifyContent: "space-between" }}>
+                          <div>
+                            <strong>{f.title}</strong>{" "}
+                            <span className={`badge ${f.category === "intentional_musical_tension" ? "ok" : f.severity === "high" ? "err" : "warn"}`}>
+                              {f.category}
+                            </span>{" "}
+                            <span className="muted">
+                              {f.start}s–{f.end}s {f.bar ? `(Bar ${f.bar})` : ""} | conf {f.confidence}
+                            </span>
+                          </div>
+                          <button className="btn primary" onClick={() => seekAndPlay(f.start, true)}>
+                            {lang === "vi" ? "Nghe đoạn này" : "Audition"}
+                          </button>
+                        </div>
+                        <p style={{ margin: "6px 0" }}>{f.explanation}</p>
+                        {(f.alternative_interpretations || []).length > 0 && (
+                          <div className="muted" style={{ fontSize: 12 }}>
+                            <strong>Alternatives:</strong> {f.alternative_interpretations.join(" • ")}
+                          </div>
+                        )}
+                        {(f.repairs || []).map((rp: any, idx: number) => (
+                          <div key={idx} style={{ marginTop: 6, fontSize: 12 }}>
+                            <strong>Repair:</strong> {rp.description}
+                            {rp.suno_suggestion && <div className="muted">Suno: {rp.suno_suggestion}</div>}
+                          </div>
+                        ))}
+                      </div>
+                    ))
+                  )}
+                </>
               )}
             </div>
           )}

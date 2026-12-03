@@ -78,4 +78,25 @@ def test_waveform_peaks_and_midi_export_via_api(tmp_path: Path) -> None:
         assert len(pm.instruments) >= 2
         assert sum(len(i.notes) for i in pm.instruments) >= 16
 
+        # 4. Run Music Theory Doctor audit via API on prog_bass_conflict.wav
+        ver_bad = client.post(
+            f"/projects/{pid}/assets/import-path",
+            headers=headers,
+            json={"file_path": str(FIXTURES / "prog_bass_conflict.wav")},
+        ).json()
+        th_job = client.post(
+            f"/projects/{pid}/theory-audit",
+            headers=headers,
+            json={"audio_version_id": ver_bad["id"], "genre": "pop"},
+        ).json()
+        for _ in range(180):
+            cur_th = client.get(f"/jobs/{th_job['id']}", headers=headers).json()
+            if cur_th["status"] in ("succeeded", "failed"):
+                break
+            time.sleep(0.1)
+        assert cur_th["status"] == "succeeded", cur_th
+        th_an = cur_th["result"]["analysis"]
+        assert th_an["analysis_type"] == "music_theory"
+        assert th_an["data"]["summary"]["technical_issue_count"] >= 1
+
     app.state.job_manager.shutdown()

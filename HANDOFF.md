@@ -1,11 +1,11 @@
 # HANDOFF.md — AI Music Studio V2
 
-- **Timestamp:** 2026-12-03 21:24 (+07:00)
+- **Timestamp:** 2026-12-03 21:29 (+07:00)
 - **Active Agent:** Gemini 4 Neon
-- **Current Objective:** Implement P0 **Music Theory Doctor** (`T-400`): Roman numerals, harmonic function, cadences, bass–chord & melody–chord compatibility with strict non-error tension guardrails, regression tests on ground-truth fixtures, API & UI auditioning.
-- **Current Task ID:** `T-400`
-- **Last Completed Task:** `T-202` (Phase 2 COMPLETE & VERIFIED — adaptive structure, waveform peaks API, MIDI export, interactive canvas UI)
-- **Last Known Working State:** Phases 0, 1, 2 verified (`11` pytest tests + `npm run build` 0 errors).
+- **Current Objective:** Start P1 **Phase 3 — Stem Separation & Vocal Doctor** (`T-300`), followed by **Phase 5 — Comparison Lab, Suno Studio & AI Producer Agent** (`T-500`).
+- **Current Task ID:** `T-300`
+- **Last Completed Task:** `T-400` (Phase 4 Music Theory Doctor VERIFIED — 15/15 pytest passing, Desktop build 0 errors)
+- **Last Known Working State:** All P0 modules (Project Mgr, Audio IO/Playback, Music Intelligence + Waveform + MIDI Export, Music Theory Doctor + Audition, Engine Registry, Job Manager, FastAPI Backend, Desktop Shell) verified.
 
 ## Relevant Files
 

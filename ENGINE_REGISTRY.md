@@ -12,6 +12,6 @@ Every engine declares: `engine_id`, `version`, `capabilities`, `runtime_env`, `h
 | `sep.audio_separator` | Planned | `stem_separation_roformer` (Kim Mel-Band RoFormer) | `envs/separation` | CPU (CUDA opt) | MIT | MIT (whitelisted models) | P3 | **Planned** |
 | `asr.faster_whisper` | `1.2.1` | `asr_multilingual`, `word_timestamps` | `envs/asr` | CPU int8 | MIT | MIT / Apache-2.0 | P3/P6 | **Env Installed & Smoke-tested** |
 | `asr.phowhisper_vi` | Planned | `asr_vietnamese` | `envs/asr` | CPU int8 | BSD-3 | BSD-3 | P6 | **Planned** |
-| `theory.doctor_rules` | Planned | `harmony_audit`, `melody_chord_compat`, `bass_compat`, `dissonance_classify` | `.venv` | CPU | MIT (internal) | N/A | P4 | **Planned** |
+| `theory.doctor_rules` | `0.1.0` | `roman_numerals`, `cadences`, `harmony_audit`, `melody_chord_compat`, `bass_compat`, `dissonance_classify` | `.venv` | CPU | MIT (internal) + BSD-3 (`music21`) | N/A | P4 | **Implemented & Verified** |
 | `dsp.scipy_chain` | Planned | `eq`, `compressor`, `limiter`, `gain`, `stereo_width`, `normalize` | `.venv` | CPU | BSD (SciPy/NumPy) | N/A | P8 | **Planned** |
 | `daw.reaper_bridge` | Planned | `reaper_tracks`, `reaper_markers`, `reaper_render` | External REAPER 7.x | Local IPC | MIT (ported V1) | N/A | P7 | **Planned (REAPER 7.86 detected)** |

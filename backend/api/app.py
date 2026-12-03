@@ -61,6 +61,12 @@ class AnalyzeReq(BaseModel):
     force: bool = False
 
 
+class TheoryAuditReq(BaseModel):
+    audio_version_id: str
+    genre: str = "pop"
+    force: bool = False
+
+
 class ToggleEngineReq(BaseModel):
     enabled: bool
 
@@ -292,6 +298,15 @@ def create_app(
             "music_intelligence.analyze",
             params={"project_id": project_id, "audio_version_id": req.audio_version_id,
                     "config": req.config, "force": req.force},
+        )
+
+    @app.post("/projects/{project_id}/theory-audit", status_code=202, dependencies=[Depends(require_auth)])
+    def start_theory_audit(project_id: str, req: TheoryAuditReq) -> dict[str, Any]:
+        pm.get(project_id).get_version(req.audio_version_id)
+        return jm.submit(
+            "music_theory.audit",
+            params={"project_id": project_id, "audio_version_id": req.audio_version_id,
+                    "genre": req.genre, "force": req.force},
         )
 
     # ------------------------------------------------------------------ jobs

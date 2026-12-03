@@ -92,3 +92,57 @@ def register_default_jobs(jm: JobManager, pm: ProjectManager) -> None:
         return {"cached": False, "analysis": res}
 
     jm.register("music_intelligence.analyze", handle_music_intelligence, pool="light")
+
+    def handle_music_theory(params: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+        from engines.music_theory import ENGINE_ID as TH_ID, ENGINE_VERSION as TH_VER, audit_music_theory
+
+        project_id = params["project_id"]
+        version_id = params["audio_version_id"]
+        genre = str(params.get("genre") or "pop")
+        force = bool(params.get("force", False))
+
+        proj = pm.get(project_id)
+        ver = proj.get_version(version_id)
+        ck = cache_key(ver["sha256"], TH_ID, TH_VER, {"genre": genre})
+        if not force:
+            cached = proj.cached_analysis(ck)
+            if cached is not None:
+                ctx.report(1.0, "Loaded theory audit from cache")
+                return {"cached": True, "analysis": cached}
+
+        mi = proj.latest_analysis(version_id, "music_intelligence")
+        if mi is None:
+            ctx.report(0.1, "Running Music Intelligence prerequisite")
+            mi_res = handle_music_intelligence(
+                {"project_id": project_id, "audio_version_id": version_id,
+                 "config": {"melody": True, "bassline": True, "structure": True}},
+                ctx,
+            )
+            mi = mi_res["analysis"]
+
+        t0 = time.perf_counter()
+        ctx.report(0.85, "Running Music Theory Doctor rules")
+        report = audit_music_theory(mi["data"], genre=genre)
+        elapsed = round(time.perf_counter() - t0, 3)
+
+        res = AnalysisResult(
+            id=new_id("an_"),
+            audio_version_id=version_id,
+            analysis_type="music_theory",
+            engine_id=TH_ID,
+            engine_version=TH_VER,
+            config={"genre": genre},
+            input_hash=ver["sha256"],
+            cache_key=ck,
+            duration_s=elapsed,
+            status="ok",
+            confidence=report["key"].get("confidence"),
+            warnings=[],
+            data=report,
+        ).model_dump(mode="json")
+
+        proj.store_analysis(res)
+        ctx.report(1.0, "Theory audit saved")
+        return {"cached": False, "analysis": res}
+
+    jm.register("music_theory.audit", handle_music_theory, pool="light")

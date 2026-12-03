@@ -190,6 +190,19 @@ def build_default_registry() -> EngineRegistry:
         health_check=_check_import("pyloudnorm"),
     ))
     reg.register(EngineSpec(
+        engine_id="theory.doctor_rules",
+        name="Music Theory Doctor (Context-Aware Harmony & Melody Auditor)",
+        version="0.1.0",
+        capabilities=["roman_numerals", "cadences", "harmony_audit", "melody_chord_compat", "bass_compat", "dissonance_classify"],
+        input_schema="AnalysisResult[music_intelligence]",
+        output_schema="AnalysisResult[music_theory]",
+        hardware_requirements="CPU",
+        runtime_requirements="Python 3.12 (.venv), music21",
+        supported_platforms=["win32", "linux", "darwin"],
+        code_license="MIT (Internal) + BSD-3 (music21)",
+        health_check=_check_import("engines.music_theory.doctor"),
+    ))
+    reg.register(EngineSpec(
         engine_id="midi.music21_pretty",
         name="Music21 & PrettyMIDI Symbolic Engine",
         version="0.1.0",
