@@ -41,10 +41,15 @@ Statuses: `TODO` | `IN_PROGRESS` | `BLOCKED` | `TESTING` | `DONE` | `VERIFIED`
 |---|---|---|---|---|---|---|
 | T-300 | P1 | Vocal Doctor (`engines/vocal/doctor.py`), Stem Separation isolated worker + Quality Auditor (`engines/separation/`), API & tests | T-105 | Vocal Doctor detects vibrato & +40c detune on fixture; Stem Auditor measures reconstruction SNR & bleed; API tests pass | `.\.venv\Scripts\python.exe -m pytest tests/unit/test_vocal_and_separation.py -v` | VERIFIED |
 
-## Phase 5–10 (Remaining Roadmap)
+## Phase 5 (P1 — MVP Complete) — Comparison Lab, Suno Studio & AI Producer Agent
 
-- **T-500 (P1 — MVP):** AI Producer Agent (multi-provider, tool registry, Advisor/Copilot/Autopilot, security boundaries) & Suno Production Studio + Comparison Lab — **IN_PROGRESS**
-- **T-600 (P2):** Vietnamese Vocal Intelligence (PhoWhisper/faster-whisper baseline, syllable/tone research & benchmark)
+| ID | Priority | Description | Dependencies | Acceptance Criteria | Verification Command | Status |
+|---|---|---|---|---|---|---|
+| T-500 | P1 | Comparison Lab (`engines/comparison/`), Suno Studio (`integrations/suno/`), AI Producer Agent (`ai/`), API endpoints, MVP Desktop UI views & E2E test | T-300, T-400 | Multi-version compare ranks clean vs clash, loudness-match gain computed, local agent works offline, cloud blocked without opt-in, UI builds cleanly | `.\.venv\Scripts\python.exe -m pytest tests/integration/test_phase5_mvp.py -v` | VERIFIED |
+
+## Phase 6–10 (Post-MVP Roadmap)
+
+- **T-600 (P2):** Vietnamese Vocal Intelligence (PhoWhisper/faster-whisper baseline, syllable/tone research & benchmark) — **NEXT**
 - **T-700 (P2):** Audio Editor & REAPER Integration (port V1 File-IPC + Lua bridge cleanly)
 - **T-800 (P2):** AI Mixing & Mastering Studio (permissive SciPy/NumPy DSP chain + pyloudnorm + true peak + A/B)
 - **T-900 (P3):** AI Composer & Experimental Music Lab (MIDI/MusicXML/OSMD/piano roll/algorithmic)

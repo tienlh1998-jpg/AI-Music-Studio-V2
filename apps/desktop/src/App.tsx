@@ -8,7 +8,8 @@ type NavKey =
   | "mixing" | "mastering" | "comparison_lab" | "music_lab" | "engine_manager" | "settings";
 
 const IMPLEMENTED: Set<NavKey> = new Set([
-  "overview", "library", "music_intelligence", "theory_doctor", "engine_manager", "settings",
+  "overview", "library", "music_intelligence", "theory_doctor", "stem_studio",
+  "vocal_doctor", "suno_studio", "comparison_lab", "engine_manager", "settings",
 ]);
 
 const NAV_ITEMS: { key: NavKey; phase: string }[] = [
@@ -49,6 +50,15 @@ export function App() {
   const [latestAnalysis, setLatestAnalysis] = useState<any | null>(null);
   const [theoryAudit, setTheoryAudit] = useState<any | null>(null);
   const [theoryGenre, setTheoryGenre] = useState("pop");
+  const [vocalAudit, setVocalAudit] = useState<any | null>(null);
+  const [comparison, setComparison] = useState<any | null>(null);
+  const [sunoGenre, setSunoGenre] = useState("vpop_ballad");
+  const [sunoVocal, setSunoVocal] = useState("female_warm");
+  const [sunoBuilt, setSunoBuilt] = useState<any | null>(null);
+  const [sunoPlan, setSunoPlan] = useState<any | null>(null);
+  const [agentMode, setAgentMode] = useState<"advisor" | "copilot" | "autopilot">("advisor");
+  const [agentGoal, setAgentGoal] = useState("Phân tích & so sánh các phiên bản bài hát");
+  const [agentOutput, setAgentOutput] = useState<any | null>(null);
   const [waveform, setWaveform] = useState<WaveformData | null>(null);
   const [midiExportMsg, setMidiExportMsg] = useState<string | null>(null);
 
@@ -150,6 +160,7 @@ export function App() {
       const an = await api.get<any[]>(`/projects/${id}/analyses`);
       setLatestAnalysis(an.find((a) => a.analysis_type === "music_intelligence") || null);
       setTheoryAudit(an.find((a) => a.analysis_type === "music_theory") || null);
+      setVocalAudit(an.find((a) => a.analysis_type === "vocal") || null);
       setError(null);
     } catch (e: any) {
       setError(e.message);
@@ -234,6 +245,54 @@ export function App() {
     } catch (e: any) {
       setError(e.message);
     }
+  };
+
+  const handleVocalAudit = async () => {
+    if (!api || !activeProject || !activeVersion) return;
+    try {
+      const job = await api.post<any>(`/projects/${activeProject.id}/vocal-audit`, { audio_version_id: activeVersion.id });
+      setJobs((prev) => [job, ...prev]);
+      for (let i = 0; i < 300; i++) {
+        await new Promise((r) => setTimeout(r, 400));
+        const cur = await api.get<any>(`/jobs/${job.id}`);
+        setJobs((prev) => [cur, ...prev.filter((j) => j.id !== cur.id)]);
+        if (cur.status === "succeeded") { setVocalAudit(cur.result?.analysis || null); break; }
+        if (cur.status === "failed" || cur.status === "cancelled") { setError(cur.error || cur.message); break; }
+      }
+    } catch (e: any) { setError(e.message); }
+  };
+
+  const handleSeparateStems = async () => {
+    if (!api || !activeProject || !activeVersion) return;
+    try {
+      const job = await api.post<any>(`/projects/${activeProject.id}/separate`, { audio_version_id: activeVersion.id, model: "htdemucs" });
+      setJobs((prev) => [job, ...prev]);
+    } catch (e: any) { setError(e.message); }
+  };
+
+  const handleCompare = async () => {
+    if (!api || !activeProject) return;
+    try { setComparison(await api.post<any>(`/projects/${activeProject.id}/compare`, {})); }
+    catch (e: any) { setError(e.message); }
+  };
+
+  const handleBuildSuno = async () => {
+    if (!api) return;
+    try {
+      setSunoBuilt(await api.post<any>("/suno/build-prompt", { genre: sunoGenre, vocal_style: sunoVocal }));
+      if (activeProject && activeVersion) {
+        setSunoPlan(await api.post<any>(`/projects/${activeProject.id}/versions/${activeVersion.id}/suno-plan`));
+      }
+    } catch (e: any) { setError(e.message); }
+  };
+
+  const handleRunAgent = async () => {
+    if (!api || !activeProject) return;
+    try {
+      setAgentOutput(await api.post<any>("/ai/agent/run", {
+        project_id: activeProject.id, goal: agentGoal, mode: agentMode, version_id: activeVersion?.id,
+      }));
+    } catch (e: any) { setError(e.message); }
   };
 
   const handleDiagnoseEngines = async () => {
@@ -596,6 +655,132 @@ export function App() {
             </div>
           )}
 
+          {nav === "vocal_doctor" && (
+            <div className="card">
+              <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                <h3 style={{ margin: 0 }}>{tr("nav.vocal_doctor")}</h3>
+                <button className="btn primary" disabled={!activeProject || !activeVersion || !!activeJob} onClick={handleVocalAudit}>
+                  {lang === "vi" ? "Phân tích Vocal" : "Run Vocal Doctor"}
+                </button>
+              </div>
+              {!vocalAudit ? (
+                <p className="muted">{lang === "vi" ? "Chọn track vocal hoặc bài hát rồi nhấn Phân tích Vocal." : "Select a track and run Vocal Doctor."}</p>
+              ) : (
+                <div className="grid-2">
+                  <div className="card"><div className="muted">Vocal Range</div><h3>{vocalAudit.data?.vocal_range ? `${vocalAudit.data.vocal_range.min_note} – ${vocalAudit.data.vocal_range.max_note}` : "—"}</h3></div>
+                  <div className="card"><div className="muted">Vibrato</div><h3>{vocalAudit.data?.vibrato?.mean_rate_hz ?? "—"} Hz (±{vocalAudit.data?.vibrato?.mean_extent_cents ?? "—"}c)</h3></div>
+                  <div className="card"><div className="muted">Pitch Issues (&ge;25c)</div><h3>{(vocalAudit.data?.pitch_issues || []).length}</h3></div>
+                  <div className="card"><div className="muted">Sibilance Ratio</div><h3>{vocalAudit.data?.sibilance_ratio ?? "—"}</h3></div>
+                </div>
+              )}
+              {(vocalAudit?.data?.pitch_issues || []).map((pi: any, i: number) => (
+                <div key={i} className="card" style={{ borderColor: "var(--warn)" }}>
+                  <div className="row" style={{ justifyContent: "space-between" }}>
+                    <strong>{pi.note_name} ({pi.cents_offset > 0 ? "+" : ""}{pi.cents_offset}c {pi.direction}) — {pi.start}s–{pi.end}s</strong>
+                    <button className="btn primary" onClick={() => seekAndPlay(pi.start, true)}>Audition</button>
+                  </div>
+                  <div className="muted" style={{ marginTop: 4 }}>{pi.suggestion}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {nav === "stem_studio" && (
+            <div className="card">
+              <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                <h3 style={{ margin: 0 }}>{tr("nav.stem_studio")}</h3>
+                <button className="btn primary" disabled={!activeProject || !activeVersion || !!activeJob} onClick={handleSeparateStems}>
+                  {lang === "vi" ? "Tách 4 Stems (Demucs CPU)" : "Separate 4 Stems (Demucs CPU)"}
+                </button>
+              </div>
+              <p className="muted">
+                Runs in isolated <code>envs/separation</code> worker with reconstruction SNR &amp; bleed audit. Note: Demucs weights carry research/unclear commercial clearance.
+              </p>
+              {(activeProject?.versions || []).filter((v: any) => v.asset_kind === "stem").map((st: any) => (
+                <div key={st.id} className="row" style={{ padding: "6px 0", borderBottom: "1px solid var(--border)", justifyContent: "space-between" }}>
+                  <span><strong>{st.asset_name}</strong> <span className="muted">({st.label})</span></span>
+                  <button className="btn" onClick={() => { setActiveVersion(st); seekAndPlay(0, true); }}>Solo Play</button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {nav === "comparison_lab" && (
+            <div className="card">
+              <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                <h3 style={{ margin: 0 }}>{tr("nav.comparison_lab")}</h3>
+                <button className="btn primary" disabled={!activeProject} onClick={handleCompare}>
+                  {lang === "vi" ? "So sánh tất cả phiên bản" : "Compare All Versions"}
+                </button>
+              </div>
+              {comparison && (
+                <>
+                  <p className="muted">{comparison.disclaimer}</p>
+                  <table>
+                    <thead><tr><th>Version</th><th>BPM / Key</th><th>LUFS (A/B Gain)</th><th>Theory Issues</th><th>Rating</th><th>Rank</th></tr></thead>
+                    <tbody>
+                      {(comparison.versions || []).map((v: any) => (
+                        <tr key={v.version_id}>
+                          <td><strong>{v.asset_name}</strong></td>
+                          <td>{v.objective_technical_metrics.bpm ?? "—"} / {v.objective_technical_metrics.key ?? "—"}</td>
+                          <td>{v.objective_technical_metrics.integrated_lufs ?? "—"} ({v.loudness_match_gain_db ?? 0} dB)</td>
+                          <td>{v.music_theory_findings.technical_issue_count ?? "—"}</td>
+                          <td>{v.user_preference_score.rating_0_to_5 ?? "—"}/5</td>
+                          <td><strong>{v.weighted_decision_score ?? "—"}</strong></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </>
+              )}
+            </div>
+          )}
+
+          {nav === "suno_studio" && (
+            <div className="card">
+              <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                <h3 style={{ margin: 0 }}>{tr("nav.suno_studio")}</h3>
+                <div className="row">
+                  <select value={sunoGenre} onChange={(e) => setSunoGenre(e.target.value)}>
+                    <option value="vpop_ballad">V-Pop Ballad</option>
+                    <option value="indie_pop">Indie Pop</option>
+                    <option value="rnb_soul">R&amp;B / Soul</option>
+                    <option value="lofi_chill">Lo-Fi Chill</option>
+                    <option value="pop_rock">Pop Rock</option>
+                    <option value="edm_future_bass">Future Bass</option>
+                  </select>
+                  <select value={sunoVocal} onChange={(e) => setSunoVocal(e.target.value)}>
+                    <option value="female_warm">Female Warm</option>
+                    <option value="male_emotional">Male Emotional</option>
+                    <option value="duet">Duet</option>
+                    <option value="instrumental">Instrumental</option>
+                  </select>
+                  <button className="btn primary" onClick={handleBuildSuno}>Build Prompt &amp; Plan</button>
+                </div>
+              </div>
+              {sunoBuilt && (
+                <div className="card">
+                  <strong>Style Prompt:</strong>
+                  <div style={{ margin: "6px 0", fontFamily: "monospace" }}>{sunoBuilt.style_prompt}</div>
+                  <strong>Negative:</strong> <span className="muted">{sunoBuilt.negative_prompt}</span>
+                  <div className="muted" style={{ marginTop: 6, fontSize: 11.5 }}>{sunoBuilt.caveat}</div>
+                </div>
+              )}
+              {sunoPlan && (
+                <div className="card">
+                  <strong>Grounded Regeneration Plan ({sunoPlan.overall_recommendation})</strong>
+                  {(sunoPlan.proposals || []).map((p: any, i: number) => (
+                    <div key={i} style={{ marginTop: 8, paddingTop: 6, borderTop: "1px solid var(--border)" }}>
+                      <strong>{p.where}</strong> — <span className="badge warn">{p.impact}</span>
+                      <div className="muted">{p.evidence}</div>
+                      <div>Repair: {p.direct_repair}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {nav === "engine_manager" && (
             <div className="card">
               <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
@@ -672,8 +857,21 @@ export function App() {
 
         {/* RIGHT SIDEBAR: AI PRODUCER AGENT */}
         <aside className="rightbar">
-          <h4 style={{ marginTop: 0 }}>{tr("agent.title")} <span className="badge">P5</span></h4>
-          <p className="muted">{tr("agent.planned_note")}</p>
+          <h4 style={{ marginTop: 0 }}>{tr("agent.title")} <span className="badge ok">Local</span></h4>
+          <div className="row" style={{ marginBottom: 6 }}>
+            <select value={agentMode} onChange={(e) => setAgentMode(e.target.value as any)} style={{ flex: 1 }}>
+              <option value="advisor">ADVISOR</option>
+              <option value="copilot">COPILOT</option>
+              <option value="autopilot">AUTOPILOT</option>
+            </select>
+            <button className="btn primary" disabled={!activeProject} onClick={handleRunAgent}>Run</button>
+          </div>
+          <input value={agentGoal} onChange={(e) => setAgentGoal(e.target.value)} style={{ width: "100%", marginBottom: 8 }} />
+          {agentOutput && (
+            <div className="card" style={{ whiteSpace: "pre-wrap", fontSize: 12 }}>
+              {agentOutput.report}
+            </div>
+          )}
           <div className="card">
             <div className="muted">Recent Jobs ({jobs.length})</div>
             {jobs.slice(0, 6).map((j) => (

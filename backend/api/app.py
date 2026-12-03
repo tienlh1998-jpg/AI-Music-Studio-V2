@@ -77,6 +77,57 @@ class SeparateReq(BaseModel):
     model: str = "htdemucs"
 
 
+class CompareReq(BaseModel):
+    version_ids: list[str] | None = None
+    weights: dict[str, float] | None = None
+    target_lufs: float = -14.0
+
+
+class LyricsReq(BaseModel):
+    text: str
+    language: str = "vi"
+    note: str = ""
+
+
+class PromptReq(BaseModel):
+    kind: str = "suno_style"
+    text: str
+    data: dict[str, Any] = {}
+
+
+class LinkVersionReq(BaseModel):
+    lyrics_id: str | None = None
+    prompt_id: str | None = None
+    user_rating: int | None = None
+    user_notes: str | None = None
+
+
+class SunoBuildReq(BaseModel):
+    genre: str = "vpop_ballad"
+    vocal_style: str = "female_warm"
+    mood: str = "nostalgic, heartfelt"
+    bpm: int | None = None
+    key: str | None = None
+    instruments: list[str] | None = None
+    negative_instructions: list[str] | None = None
+    structure: list[str] | None = None
+
+
+class AgentRunReq(BaseModel):
+    project_id: str
+    goal: str
+    mode: str = "advisor"
+    version_id: str | None = None
+    provider: str = "local_offline"
+    model: str = "local-rule-advisor"
+    endpoint: str | None = None
+
+
+class SetProviderKeyReq(BaseModel):
+    provider: str
+    api_key: str
+
+
 class ToggleEngineReq(BaseModel):
     enabled: bool
 
@@ -348,6 +399,118 @@ def create_app(
     @app.post("/jobs/{job_id}/cancel", dependencies=[Depends(require_auth)])
     def cancel_job(job_id: str) -> dict[str, Any]:
         return jm.cancel(job_id)
+
+    # ------------------------------------------------------------------ Phase 5: Comparison Lab, Suno Studio & AI Producer
+    @app.post("/projects/{project_id}/compare", dependencies=[Depends(require_auth)])
+    def compare_versions(project_id: str, req: CompareReq) -> dict[str, Any]:
+        from engines.comparison import compare_project_versions
+
+        return compare_project_versions(
+            pm.get(project_id), version_ids=req.version_ids, weights=req.weights, target_lufs=req.target_lufs
+        )
+
+    @app.get("/projects/{project_id}/lyrics", dependencies=[Depends(require_auth)])
+    def list_lyrics(project_id: str) -> list[dict[str, Any]]:
+        return pm.get(project_id).list_lyrics()
+
+    @app.post("/projects/{project_id}/lyrics", status_code=201, dependencies=[Depends(require_auth)])
+    def add_lyrics(project_id: str, req: LyricsReq) -> dict[str, Any]:
+        return pm.get(project_id).add_lyrics(req.text, language=req.language, note=req.note)
+
+    @app.get("/projects/{project_id}/prompts", dependencies=[Depends(require_auth)])
+    def list_prompts(project_id: str) -> list[dict[str, Any]]:
+        return pm.get(project_id).list_prompts()
+
+    @app.post("/projects/{project_id}/prompts", status_code=201, dependencies=[Depends(require_auth)])
+    def add_prompt(project_id: str, req: PromptReq) -> dict[str, Any]:
+        return pm.get(project_id).add_prompt(req.kind, req.text, data=req.data)
+
+    @app.post("/projects/{project_id}/versions/{version_id}/link", dependencies=[Depends(require_auth)])
+    def link_version(project_id: str, version_id: str, req: LinkVersionReq) -> dict[str, Any]:
+        return pm.get(project_id).link_version(
+            version_id, lyrics_id=req.lyrics_id, prompt_id=req.prompt_id,
+            user_rating=req.user_rating, user_notes=req.user_notes,
+        )
+
+    @app.get("/suno/presets", dependencies=[Depends(require_auth)])
+    def suno_presets() -> dict[str, Any]:
+        from integrations.suno import GENRE_PRESETS, VOCAL_PRESETS
+
+        return {"genres": GENRE_PRESETS, "vocals": VOCAL_PRESETS}
+
+    @app.post("/suno/build-prompt", dependencies=[Depends(require_auth)])
+    def suno_build_prompt(req: SunoBuildReq) -> dict[str, Any]:
+        from integrations.suno import build_suno_prompt
+
+        return build_suno_prompt(**req.model_dump())
+
+    @app.post("/projects/{project_id}/versions/{version_id}/suno-plan", dependencies=[Depends(require_auth)])
+    def suno_regen_plan(project_id: str, version_id: str, current_prompt: str = "") -> dict[str, Any]:
+        from integrations.suno import build_regeneration_plan
+
+        p = pm.get(project_id)
+        p.get_version(version_id)
+        mi = p.latest_analysis(version_id, "music_intelligence")
+        th = p.latest_analysis(version_id, "music_theory")
+        voc = p.latest_analysis(version_id, "vocal")
+        return build_regeneration_plan(
+            mi_data=(mi or {}).get("data"),
+            theory_data=(th or {}).get("data"),
+            vocal_data=(voc or {}).get("data"),
+            current_style_prompt=current_prompt,
+        )
+
+    from ai.providers.secrets import SecretStore
+    from ai.tools.registry import AIToolRegistry, ToolDef
+
+    secret_store = SecretStore(root / "secrets.json")
+    ai_tools = AIToolRegistry()
+    ai_tools.register(ToolDef(
+        name="analyze_audio",
+        description="Submit local Music Intelligence analysis job",
+        permission="compute_local",
+        fn=lambda a: jm.submit("music_intelligence.analyze", params=a),
+    ))
+    ai_tools.register(ToolDef(
+        name="diagnose_engines",
+        description="Run health checks on registered local engines",
+        permission="read_only",
+        fn=lambda _a: {"engines": registry.diagnose_all()},
+    ))
+
+    @app.get("/ai/providers", dependencies=[Depends(require_auth)])
+    def list_ai_providers() -> dict[str, Any]:
+        from ai.providers.base import SUPPORTED_PROVIDERS
+
+        return {
+            "providers": SUPPORTED_PROVIDERS,
+            "configured_keys_masked": secret_store.list_masked(),
+            "tools": ai_tools.list(),
+        }
+
+    @app.post("/ai/providers/key", dependencies=[Depends(require_auth)])
+    def set_provider_key(req: SetProviderKeyReq) -> dict[str, Any]:
+        secret_store.set(req.provider, req.api_key)
+        return {"ok": True, "configured_keys_masked": secret_store.list_masked()}
+
+    @app.post("/ai/agent/run", dependencies=[Depends(require_auth)])
+    def run_agent(req: AgentRunReq) -> dict[str, Any]:
+        from ai.agents.producer import run_producer_agent
+        from ai.providers.base import ProviderConfig
+
+        try:
+            return run_producer_agent(
+                project=pm.get(req.project_id),
+                goal=req.goal,
+                mode=req.mode,
+                version_id=req.version_id,
+                provider_cfg=ProviderConfig(provider=req.provider, model=req.model, endpoint=req.endpoint),
+                secrets=secret_store,
+                tools=ai_tools,
+                allow_cloud=bool(settings.get("allow_cloud_upload_lyrics", False)),
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
 
     return app
 
