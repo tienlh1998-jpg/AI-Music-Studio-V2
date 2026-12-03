@@ -1,0 +1,68 @@
+"""Bilingual UI strings (Vietnamese default + English) for AI Music Studio V2."""
+
+from __future__ import annotations
+
+TRANSLATIONS: dict[str, dict[str, str]] = {
+    "vi": {
+        "app.title": "AI Music Studio V2 — Trạm Phân Tích & Sản Xuất Âm Nhạc",
+        "nav.overview": "Tổng quan",
+        "nav.library": "Thư viện Media",
+        "nav.music_intelligence": "Phân tích Âm nhạc",
+        "nav.theory_doctor": "Bác sĩ Nhạc lý",
+        "nav.stem_studio": "Tách Stem",
+        "nav.vocal_doctor": "Bác sĩ Vocal",
+        "nav.vietnamese_vocal": "Vocal Tiếng Việt",
+        "nav.composer": "Sáng tác AI",
+        "nav.suno_studio": "Suno Studio",
+        "nav.audio_editor": "Chỉnh sửa Audio",
+        "nav.mixing": "Mixing AI",
+        "nav.mastering": "Mastering AI",
+        "nav.comparison_lab": "So sánh Phiên bản",
+        "nav.music_lab": "Phòng Thí nghiệm",
+        "nav.engine_manager": "Quản lý Engine",
+        "nav.settings": "Cài đặt",
+        "status.planned": "Đang lên kế hoạch",
+        "status.ready": "Sẵn sàng",
+        "status.offline_local": "Chạy Local (Offline-first)",
+        "action.new_project": "Tạo dự án mới",
+        "action.import_audio": "Nhập file âm thanh",
+        "action.analyze": "Phân tích âm nhạc",
+        "action.diagnose_engines": "Kiểm tra Engine",
+        "action.save_settings": "Lưu cài đặt",
+        "agent.title": "AI Producer Agent",
+        "agent.planned_note": "Chế độ Advisor/Copilot/Autopilot sẽ kích hoạt ở Phase 5. Hiện tại tất cả tính năng phân tích chạy hoàn toàn local.",
+    },
+    "en": {
+        "app.title": "AI Music Studio V2 — Music Intelligence Workstation",
+        "nav.overview": "Overview",
+        "nav.library": "Library",
+        "nav.music_intelligence": "Music Intelligence",
+        "nav.theory_doctor": "Theory Doctor",
+        "nav.stem_studio": "Stem Studio",
+        "nav.vocal_doctor": "Vocal Doctor",
+        "nav.vietnamese_vocal": "Vietnamese Vocal",
+        "nav.composer": "Composer",
+        "nav.suno_studio": "Suno Studio",
+        "nav.audio_editor": "Audio Editor",
+        "nav.mixing": "Mixing",
+        "nav.mastering": "Mastering",
+        "nav.comparison_lab": "Comparison Lab",
+        "nav.music_lab": "Music Lab",
+        "nav.engine_manager": "Engine Manager",
+        "nav.settings": "Settings",
+        "status.planned": "Planned",
+        "status.ready": "Ready",
+        "status.offline_local": "Local-first (Offline)",
+        "action.new_project": "New Project",
+        "action.import_audio": "Import Audio",
+        "action.analyze": "Analyze Audio",
+        "action.diagnose_engines": "Diagnose Engines",
+        "action.save_settings": "Save Settings",
+        "agent.title": "AI Producer Agent",
+        "agent.planned_note": "Advisor/Copilot/Autopilot modes activate in Phase 5. All current analysis runs 100% locally.",
+    },
+}
+
+
+def get_translations(lang: str) -> dict[str, str]:
+    return TRANSLATIONS.get(lang, TRANSLATIONS["en"])

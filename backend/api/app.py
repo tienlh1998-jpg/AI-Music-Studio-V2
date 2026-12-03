@@ -1,0 +1,283 @@
+"""Local FastAPI Backend for AI Music Studio V2.
+
+Security defaults:
+  - Loopback binding only (127.0.0.1)
+  - Per-session bearer token authentication (Authorization header or ?token= for media streaming)
+  - Path traversal protection via Project.path() / safe_join()
+"""
+
+from __future__ import annotations
+
+import os
+import platform
+import secrets
+import shutil
+import tempfile
+from pathlib import Path
+from typing import Any
+
+import psutil
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel
+
+from backend.core.config import APP_VERSION, Settings, data_root, logs_dir
+from backend.core.i18n import get_translations
+from backend.core.utils import PathSecurityError, setup_logging
+from backend.engine_registry import EngineRegistry, build_default_registry
+from backend.project_manager.manager import ProjectError, ProjectManager
+from backend.services.analysis_service import register_default_jobs
+from backend.task_manager import JobManager
+
+
+class CreateProjectReq(BaseModel):
+    name: str
+    description: str = ""
+
+
+class RenameProjectReq(BaseModel):
+    name: str
+
+
+class DuplicateProjectReq(BaseModel):
+    name: str
+
+
+class ArchiveProjectReq(BaseModel):
+    archived: bool
+
+
+class ImportPathReq(BaseModel):
+    file_path: str
+    kind: str = "original"
+    name: str | None = None
+    tags: list[str] = []
+
+
+class AnalyzeReq(BaseModel):
+    audio_version_id: str
+    config: dict[str, Any] = {"melody": True, "bassline": True, "structure": True}
+    force: bool = False
+
+
+class ToggleEngineReq(BaseModel):
+    enabled: bool
+
+
+def create_app(
+    data_dir: Path | None = None,
+    api_token: str | None = None,
+) -> FastAPI:
+    root = Path(data_dir) if data_dir else data_root()
+    root.mkdir(parents=True, exist_ok=True)
+    log_dir = root / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    setup_logging(log_dir)
+
+    token = api_token or os.environ.get("AMS_API_TOKEN") or secrets.token_urlsafe(24)
+    settings = Settings(root / "settings.json")
+    pm = ProjectManager(root / "projects")
+    registry: EngineRegistry = build_default_registry()
+    jm = JobManager(
+        db_path=root / "jobs.sqlite",
+        max_light=int(settings.get("max_parallel_light_jobs", 2)),
+        max_heavy=int(settings.get("max_parallel_heavy_jobs", 1)),
+    )
+    register_default_jobs(jm, pm)
+
+    app = FastAPI(title="AI Music Studio V2 Local API", version=APP_VERSION)
+    app.state.api_token = token
+    app.state.settings = settings
+    app.state.project_manager = pm
+    app.state.engine_registry = registry
+    app.state.job_manager = jm
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[
+            "http://127.0.0.1:5173",
+            "http://localhost:5173",
+            "http://127.0.0.1:4173",
+            "http://localhost:4173",
+            "app://.",
+        ],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    def require_auth(
+        authorization: str | None = Header(default=None),
+        token_q: str | None = Query(default=None, alias="token"),
+    ) -> None:
+        supplied = None
+        if authorization and authorization.lower().startswith("bearer "):
+            supplied = authorization[7:].strip()
+        elif token_q:
+            supplied = token_q.strip()
+        if not supplied or not secrets.compare_digest(supplied, token):
+            raise HTTPException(status_code=401, detail="Unauthorized: invalid or missing session token")
+
+    @app.exception_handler(ProjectError)
+    async def _project_err(_req, exc: ProjectError):
+        code = 404 if "Unknown" in str(exc) else 400
+        return JSONResponse(status_code=code, content={"detail": str(exc)})
+
+    @app.exception_handler(PathSecurityError)
+    async def _path_err(_req, exc: PathSecurityError):
+        return JSONResponse(status_code=403, content={"detail": str(exc)})
+
+    @app.exception_handler(KeyError)
+    async def _key_err(_req, exc: KeyError):
+        return JSONResponse(status_code=404, content={"detail": str(exc)})
+
+    @app.exception_handler(ValueError)
+    async def _val_err(_req, exc: ValueError):
+        return JSONResponse(status_code=400, content={"detail": str(exc)})
+
+    # ------------------------------------------------------------------ health & system
+    @app.get("/health")
+    def health() -> dict[str, Any]:
+        return {"status": "ok", "app": "AI Music Studio V2", "version": APP_VERSION, "mode": "local-first"}
+
+    @app.get("/system/capabilities", dependencies=[Depends(require_auth)])
+    def system_capabilities() -> dict[str, Any]:
+        vm = psutil.virtual_memory()
+        return {
+            "os": f"{platform.system()} {platform.release()} ({platform.machine()})",
+            "python": platform.python_version(),
+            "cpu_cores_physical": psutil.cpu_count(logical=False),
+            "cpu_cores_logical": psutil.cpu_count(logical=True),
+            "ram_total_gb": round(vm.total / 1e9, 2),
+            "ram_available_gb": round(vm.available / 1e9, 2),
+            "cuda_available": False,
+            "ffmpeg_available": shutil.which("ffmpeg") is not None,
+        }
+
+    @app.get("/i18n/{lang}", dependencies=[Depends(require_auth)])
+    def i18n(lang: str) -> dict[str, Any]:
+        return {"lang": lang, "strings": get_translations(lang)}
+
+    # ------------------------------------------------------------------ settings
+    @app.get("/settings", dependencies=[Depends(require_auth)])
+    def get_settings() -> dict[str, Any]:
+        return settings.all()
+
+    @app.patch("/settings", dependencies=[Depends(require_auth)])
+    def patch_settings(payload: dict[str, Any]) -> dict[str, Any]:
+        return settings.update(payload)
+
+    # ------------------------------------------------------------------ engines
+    @app.get("/engines", dependencies=[Depends(require_auth)])
+    def list_engines(capability: str | None = None) -> list[dict[str, Any]]:
+        return registry.list(capability=capability)
+
+    @app.post("/engines/diagnose", dependencies=[Depends(require_auth)])
+    def diagnose_engines() -> list[dict[str, Any]]:
+        return registry.diagnose_all()
+
+    @app.post("/engines/{engine_id}/toggle", dependencies=[Depends(require_auth)])
+    def toggle_engine(engine_id: str, req: ToggleEngineReq) -> dict[str, Any]:
+        return registry.set_enabled(engine_id, req.enabled)
+
+    # ------------------------------------------------------------------ projects
+    @app.get("/projects", dependencies=[Depends(require_auth)])
+    def list_projects(include_archived: bool = False) -> list[dict[str, Any]]:
+        return pm.list(include_archived=include_archived)
+
+    @app.post("/projects", status_code=201, dependencies=[Depends(require_auth)])
+    def create_project(req: CreateProjectReq) -> dict[str, Any]:
+        return pm.create(req.name, req.description).summary()
+
+    @app.get("/projects/{project_id}", dependencies=[Depends(require_auth)])
+    def get_project(project_id: str) -> dict[str, Any]:
+        p = pm.get(project_id)
+        return {**p.summary(), "versions": p.list_versions(), "analyses": p.list_analyses()}
+
+    @app.post("/projects/{project_id}/rename", dependencies=[Depends(require_auth)])
+    def rename_project(project_id: str, req: RenameProjectReq) -> dict[str, Any]:
+        p = pm.get(project_id)
+        p.rename(req.name)
+        return p.summary()
+
+    @app.post("/projects/{project_id}/duplicate", status_code=201, dependencies=[Depends(require_auth)])
+    def duplicate_project(project_id: str, req: DuplicateProjectReq) -> dict[str, Any]:
+        return pm.duplicate(project_id, req.name).summary()
+
+    @app.post("/projects/{project_id}/archive", dependencies=[Depends(require_auth)])
+    def archive_project(project_id: str, req: ArchiveProjectReq) -> dict[str, Any]:
+        pm.set_archived(project_id, req.archived)
+        return pm.get(project_id).summary()
+
+    @app.post("/projects/{project_id}/backup", dependencies=[Depends(require_auth)])
+    def backup_project(project_id: str) -> dict[str, Any]:
+        bk = pm.get(project_id).backup()
+        return {"backup_path": str(bk), "size_bytes": bk.stat().st_size}
+
+    # ------------------------------------------------------------------ assets & audio
+    @app.post("/projects/{project_id}/assets/import-path", status_code=201, dependencies=[Depends(require_auth)])
+    def import_asset_path(project_id: str, req: ImportPathReq) -> dict[str, Any]:
+        return pm.get(project_id).import_audio(Path(req.file_path), kind=req.kind, name=req.name, tags=req.tags)
+
+    @app.post("/projects/{project_id}/assets/upload", status_code=201, dependencies=[Depends(require_auth)])
+    async def import_asset_upload(project_id: str, file: UploadFile = File(...), kind: str = "original") -> dict[str, Any]:
+        suffix = Path(file.filename or "upload.wav").suffix.lower()
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            tmp_path = Path(tmp.name)
+            shutil.copyfileobj(file.file, tmp)
+        try:
+            return pm.get(project_id).import_audio(tmp_path, kind=kind, name=Path(file.filename or "upload").stem)
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+    @app.get("/projects/{project_id}/versions/{version_id}/audio", dependencies=[Depends(require_auth)])
+    def stream_audio(project_id: str, version_id: str):
+        p = pm.get(project_id)
+        v = p.get_version(version_id)
+        fp = p.path(v["relative_path"])
+        return FileResponse(fp, filename=fp.name)
+
+    @app.get("/projects/{project_id}/analyses", dependencies=[Depends(require_auth)])
+    def list_analyses(project_id: str, audio_version_id: str | None = None) -> list[dict[str, Any]]:
+        p = pm.get(project_id)
+        rows = p.list_analyses(audio_version_id=audio_version_id)
+        return [p.cached_analysis(r["cache_key"]) or r for r in rows]
+
+    @app.post("/projects/{project_id}/analyze", status_code=202, dependencies=[Depends(require_auth)])
+    def start_analysis(project_id: str, req: AnalyzeReq) -> dict[str, Any]:
+        pm.get(project_id).get_version(req.audio_version_id)  # validate existence upfront
+        return jm.submit(
+            "music_intelligence.analyze",
+            params={"project_id": project_id, "audio_version_id": req.audio_version_id,
+                    "config": req.config, "force": req.force},
+        )
+
+    # ------------------------------------------------------------------ jobs
+    @app.get("/jobs", dependencies=[Depends(require_auth)])
+    def list_jobs(limit: int = 50, status: str | None = None) -> list[dict[str, Any]]:
+        return jm.list(limit=limit, status=status)
+
+    @app.get("/jobs/{job_id}", dependencies=[Depends(require_auth)])
+    def get_job(job_id: str) -> dict[str, Any]:
+        return jm.get(job_id)
+
+    @app.post("/jobs/{job_id}/cancel", dependencies=[Depends(require_auth)])
+    def cancel_job(job_id: str) -> dict[str, Any]:
+        return jm.cancel(job_id)
+
+    return app
+
+
+def run_server(host: str = "127.0.0.1", port: int = 18765) -> None:
+    import uvicorn
+
+    if host not in ("127.0.0.1", "localhost"):
+        raise ValueError("Local backend must bind to loopback (127.0.0.1) only")
+    app = create_app()
+    print(f"AMS_V2_BACKEND_READY http://{host}:{port} TOKEN={app.state.api_token}", flush=True)
+    uvicorn.run(app, host=host, port=port, log_level="info")
+
+
+if __name__ == "__main__":
+    run_server(port=int(os.environ.get("AMS_API_PORT", "18765")))

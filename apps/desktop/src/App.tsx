@@ -1,0 +1,548 @@
+import React, { useEffect, useRef, useState } from "react";
+import { ApiClient, resolveConfig } from "./api";
+
+type NavKey =
+  | "overview" | "library" | "music_intelligence" | "theory_doctor" | "stem_studio"
+  | "vocal_doctor" | "vietnamese_vocal" | "composer" | "suno_studio" | "audio_editor"
+  | "mixing" | "mastering" | "comparison_lab" | "music_lab" | "engine_manager" | "settings";
+
+const IMPLEMENTED: Set<NavKey> = new Set([
+  "overview", "library", "music_intelligence", "engine_manager", "settings",
+]);
+
+const NAV_ITEMS: { key: NavKey; phase: string }[] = [
+  { key: "overview", phase: "P1" },
+  { key: "library", phase: "P1" },
+  { key: "music_intelligence", phase: "P2" },
+  { key: "theory_doctor", phase: "P4" },
+  { key: "stem_studio", phase: "P3" },
+  { key: "vocal_doctor", phase: "P3" },
+  { key: "vietnamese_vocal", phase: "P6" },
+  { key: "composer", phase: "P9" },
+  { key: "suno_studio", phase: "P5" },
+  { key: "audio_editor", phase: "P7" },
+  { key: "mixing", phase: "P8" },
+  { key: "mastering", phase: "P8" },
+  { key: "comparison_lab", phase: "P5" },
+  { key: "music_lab", phase: "P9" },
+  { key: "engine_manager", phase: "P1" },
+  { key: "settings", phase: "P1" },
+];
+
+export function App() {
+  const [api, setApi] = useState<ApiClient | null>(null);
+  const [backendOk, setBackendOk] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [lang, setLang] = useState<"vi" | "en">("vi");
+  const [t, setT] = useState<Record<string, string>>({});
+  const [nav, setNav] = useState<NavKey>("overview");
+
+  const [caps, setCaps] = useState<Record<string, unknown> | null>(null);
+  const [settings, setSettings] = useState<Record<string, unknown> | null>(null);
+  const [projects, setProjects] = useState<any[]>([]);
+  const [activeProject, setActiveProject] = useState<any | null>(null);
+  const [newProjName, setNewProjName] = useState("");
+  const [engines, setEngines] = useState<any[]>([]);
+  const [jobs, setJobs] = useState<any[]>([]);
+  const [activeVersion, setActiveVersion] = useState<any | null>(null);
+  const [latestAnalysis, setLatestAnalysis] = useState<any | null>(null);
+
+  // Audio transport state
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [loop, setLoop] = useState(false);
+  const [curTime, setCurTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [volume, setVolume] = useState(0.9);
+
+  const tr = (k: string, fallback?: string) => t[k] || fallback || k;
+
+  useEffect(() => {
+    let mounted = true;
+    resolveConfig().then(async (cfg) => {
+      const client = new ApiClient(cfg);
+      if (!mounted) return;
+      setApi(client);
+      // Poll backend health until ready (when spawned by Electron)
+      for (let i = 0; i < 30; i++) {
+        try {
+          await client.get("/health");
+          if (!mounted) return;
+          setBackendOk(true);
+          break;
+        } catch {
+          await new Promise((r) => setTimeout(r, 300));
+        }
+      }
+    });
+    return () => { mounted = false; };
+  }, []);
+
+  const refreshAll = async (client: ApiClient, curLang: string) => {
+    try {
+      const [i18nRes, capsRes, setRes, projRes, engRes, jobRes] = await Promise.all([
+        client.get<{ strings: Record<string, string> }>(`/i18n/${curLang}`),
+        client.get<Record<string, unknown>>("/system/capabilities"),
+        client.get<Record<string, unknown>>("/settings"),
+        client.get<any[]>("/projects"),
+        client.get<any[]>("/engines"),
+        client.get<any[]>("/jobs?limit=20"),
+      ]);
+      setT(i18nRes.strings);
+      setCaps(capsRes);
+      setSettings(setRes);
+      setProjects(projRes);
+      setEngines(engRes);
+      setJobs(jobRes);
+      document.documentElement.classList.toggle("light", setRes.theme === "light");
+      setError(null);
+    } catch (e: any) {
+      setError(e.message || String(e));
+    }
+  };
+
+  useEffect(() => {
+    if (api && backendOk) refreshAll(api, lang);
+  }, [api, backendOk, lang]);
+
+  const openProject = async (id: string) => {
+    if (!api) return;
+    try {
+      const p = await api.get<any>(`/projects/${id}`);
+      setActiveProject(p);
+      if (p.versions?.length) setActiveVersion(p.versions[0]);
+      else setActiveVersion(null);
+      const an = await api.get<any[]>(`/projects/${id}/analyses`);
+      setLatestAnalysis(an[0] || null);
+      setError(null);
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+
+  const handleCreateProject = async () => {
+    if (!api || !newProjName.trim()) return;
+    try {
+      const created = await api.post<any>("/projects", { name: newProjName.trim() });
+      setNewProjName("");
+      await refreshAll(api, lang);
+      await openProject(created.id);
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+
+  const handleUpload = async (ev: React.ChangeEvent<HTMLInputElement>) => {
+    const file = ev.target.files?.[0];
+    if (!api || !activeProject || !file) return;
+    try {
+      const ver = await api.uploadAudio(activeProject.id, file);
+      await openProject(activeProject.id);
+      setActiveVersion(ver);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      ev.target.value = "";
+    }
+  };
+
+  const handleAnalyze = async () => {
+    if (!api || !activeProject || !activeVersion) return;
+    try {
+      const job = await api.post<any>(`/projects/${activeProject.id}/analyze`, {
+        audio_version_id: activeVersion.id,
+        config: { melody: true, bassline: true, structure: true },
+      });
+      setJobs((prev) => [job, ...prev]);
+      for (let i = 0; i < 300; i++) {
+        await new Promise((r) => setTimeout(r, 400));
+        const cur = await api.get<any>(`/jobs/${job.id}`);
+        setJobs((prev) => [cur, ...prev.filter((j) => j.id !== cur.id)]);
+        if (cur.status === "succeeded") {
+          setLatestAnalysis(cur.result?.analysis || null);
+          await openProject(activeProject.id);
+          break;
+        }
+        if (cur.status === "failed" || cur.status === "cancelled" || cur.status === "timeout") {
+          setError(cur.error || cur.message);
+          break;
+        }
+      }
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+
+  const handleDiagnoseEngines = async () => {
+    if (!api) return;
+    try {
+      setEngines(await api.post<any[]>("/engines/diagnose"));
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+
+  const handleToggleEngine = async (eid: string, enabled: boolean) => {
+    if (!api) return;
+    await api.post(`/engines/${eid}/toggle`, { enabled });
+    setEngines(await api.get<any[]>("/engines"));
+  };
+
+  const handleSaveSetting = async (patch: Record<string, unknown>) => {
+    if (!api) return;
+    const updated = await api.patch<Record<string, unknown>>("/settings", patch);
+    setSettings(updated);
+    if (patch.language === "vi" || patch.language === "en") setLang(patch.language);
+    if (patch.theme) document.documentElement.classList.toggle("light", patch.theme === "light");
+  };
+
+  const activeJob = jobs.find((j) => j.status === "running" || j.status === "queued");
+  const audioSrc = api && activeProject && activeVersion ? api.audioUrl(activeProject.id, activeVersion.id) : undefined;
+
+  return (
+    <div className="shell">
+      {/* TOP BAR */}
+      <header className="topbar">
+        <div className="row">
+          <strong>AMS V2</strong>
+          <span className="muted">|</span>
+          <span>{activeProject ? activeProject.name : tr("app.title")}</span>
+          <span className={`badge ${backendOk ? "ok" : "err"}`}>
+            {backendOk ? tr("status.offline_local") : "Backend Offline"}
+          </span>
+        </div>
+        <div className="row">
+          {activeJob && (
+            <span className="badge warn">
+              {activeJob.kind}: {Math.round((activeJob.progress || 0) * 100)}%
+            </span>
+          )}
+          <button className="btn" onClick={() => setLang(lang === "vi" ? "en" : "vi")}>
+            {lang.toUpperCase()}
+          </button>
+        </div>
+      </header>
+
+      {/* MAIN WORKSPACE */}
+      <div className="workspace">
+        {/* LEFT SIDEBAR */}
+        <aside className="sidebar">
+          {NAV_ITEMS.map((item) => {
+            const ready = IMPLEMENTED.has(item.key);
+            return (
+              <button
+                key={item.key}
+                className={`nav-btn ${nav === item.key ? "active" : ""}`}
+                onClick={() => setNav(item.key)}
+              >
+                <span>{tr(`nav.${item.key}`, item.key)}</span>
+                {!ready && <span className="badge">{item.phase}</span>}
+              </button>
+            );
+          })}
+        </aside>
+
+        {/* CENTER WORKSPACE */}
+        <main className="center">
+          {error && (
+            <div className="card" style={{ borderColor: "var(--err)" }}>
+              <strong style={{ color: "var(--err)" }}>Error: </strong>
+              {error}
+            </div>
+          )}
+
+          {nav === "overview" && (
+            <>
+              <div className="card">
+                <h3 style={{ marginTop: 0 }}>{tr("action.new_project")}</h3>
+                <div className="row">
+                  <input
+                    value={newProjName}
+                    onChange={(e) => setNewProjName(e.target.value)}
+                    placeholder={lang === "vi" ? "Tên dự án bài hát..." : "Song project name..."}
+                    style={{ minWidth: 260 }}
+                  />
+                  <button className="btn primary" onClick={handleCreateProject} disabled={!backendOk}>
+                    {tr("action.new_project")}
+                  </button>
+                </div>
+              </div>
+
+              <div className="card">
+                <h3 style={{ marginTop: 0 }}>{lang === "vi" ? "Dự án hiện có" : "Projects"} ({projects.length})</h3>
+                {projects.length === 0 ? (
+                  <p className="muted">{lang === "vi" ? "Chưa có dự án nào." : "No projects yet."}</p>
+                ) : (
+                  <table>
+                    <thead><tr><th>Name</th><th>Updated</th><th>Action</th></tr></thead>
+                    <tbody>
+                      {projects.map((p) => (
+                        <tr key={p.id}>
+                          <td><strong>{p.name}</strong></td>
+                          <td className="muted">{String(p.updated_at || "").slice(0, 19)}</td>
+                          <td>
+                            <button className="btn" onClick={() => { openProject(p.id); setNav("library"); }}>
+                              {lang === "vi" ? "Mở" : "Open"}
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+
+              {caps && (
+                <div className="card">
+                  <h3 style={{ marginTop: 0 }}>{lang === "vi" ? "Phần cứng & Runtime (Đo thực tế)" : "Measured System Capabilities"}</h3>
+                  <div className="grid-2">
+                    <div><span className="muted">OS:</span> {String(caps.os)}</div>
+                    <div><span className="muted">Python:</span> {String(caps.python)}</div>
+                    <div><span className="muted">CPU:</span> {String(caps.cpu_cores_physical)}C / {String(caps.cpu_cores_logical)}T</div>
+                    <div><span className="muted">RAM:</span> {String(caps.ram_available_gb)} / {String(caps.ram_total_gb)} GB</div>
+                    <div><span className="muted">CUDA:</span> {caps.cuda_available ? "Yes" : "No (CPU-only)"}</div>
+                    <div><span className="muted">FFmpeg:</span> {caps.ffmpeg_available ? "Available" : "Missing"}</div>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {nav === "library" && (
+            <div className="card">
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <h3 style={{ margin: 0 }}>{tr("nav.library")}</h3>
+                {activeProject && (
+                  <label className="btn primary">
+                    {tr("action.import_audio")}
+                    <input type="file" accept=".wav,.mp3,.flac,.m4a,.ogg" hidden onChange={handleUpload} />
+                  </label>
+                )}
+              </div>
+              {!activeProject ? (
+                <p className="muted">{lang === "vi" ? "Hãy mở hoặc tạo dự án ở tab Tổng quan trước." : "Open or create a project in Overview first."}</p>
+              ) : (
+                <table style={{ marginTop: 12 }}>
+                  <thead><tr><th>Asset</th><th>SR / Ch</th><th>Duration</th><th>Status</th><th>Action</th></tr></thead>
+                  <tbody>
+                    {(activeProject.versions || []).map((v: any) => (
+                      <tr key={v.id}>
+                        <td><strong>{v.asset_name}</strong> <span className="muted">({v.label})</span></td>
+                        <td>{v.sample_rate} Hz / {v.channels}ch</td>
+                        <td>{Number(v.duration_s || 0).toFixed(2)}s</td>
+                        <td>{v.read_only ? <span className="badge ok">Read-only Original</span> : <span className="badge">Derived</span>}</td>
+                        <td className="row">
+                          <button className="btn" onClick={() => setActiveVersion(v)}>Load</button>
+                          <button className="btn primary" onClick={() => { setActiveVersion(v); setNav("music_intelligence"); }}>Analyze</button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+
+          {nav === "music_intelligence" && (
+            <div className="card">
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <h3 style={{ margin: 0 }}>{tr("nav.music_intelligence")}</h3>
+                <button className="btn primary" disabled={!activeProject || !activeVersion || !!activeJob} onClick={handleAnalyze}>
+                  {tr("action.analyze")}
+                </button>
+              </div>
+              {activeJob && (
+                <div>
+                  <div className="progress-bar"><div style={{ width: `${Math.round((activeJob.progress || 0) * 100)}%` }} /></div>
+                  <div className="muted">{activeJob.message} ({Math.round((activeJob.progress || 0) * 100)}%)</div>
+                </div>
+              )}
+              {!latestAnalysis ? (
+                <p className="muted" style={{ marginTop: 12 }}>
+                  {lang === "vi" ? "Chưa có kết quả phân tích. Chọn bản nhạc và nhấn Phân tích âm nhạc." : "No analysis yet. Select an audio version and click Analyze Audio."}
+                </p>
+              ) : (
+                <div style={{ marginTop: 14 }}>
+                  <div className="grid-2">
+                    <div className="card">
+                      <div className="muted">Tempo (BPM)</div>
+                      <h2>{latestAnalysis.data?.tempo?.global_bpm ?? "—"}</h2>
+                      <div className="muted">Confidence: {latestAnalysis.data?.tempo?.confidence ?? "—"}</div>
+                    </div>
+                    <div className="card">
+                      <div className="muted">Key</div>
+                      <h2>{latestAnalysis.data?.key?.tonic} {latestAnalysis.data?.key?.mode}</h2>
+                      <div className="muted">Confidence: {latestAnalysis.data?.key?.confidence ?? "—"}</div>
+                    </div>
+                    <div className="card">
+                      <div className="muted">Integrated Loudness</div>
+                      <h2>{latestAnalysis.data?.loudness?.integrated_lufs ?? "—"} LUFS</h2>
+                      <div className="muted">Peak: {latestAnalysis.data?.loudness?.sample_peak_dbfs} dBFS | Clip: {latestAnalysis.data?.loudness?.clipped_samples}</div>
+                    </div>
+                    <div className="card">
+                      <div className="muted">Provenance</div>
+                      <div>{latestAnalysis.engine_id} v{latestAnalysis.engine_version}</div>
+                      <div className="muted">Runtime: {latestAnalysis.duration_s}s</div>
+                    </div>
+                  </div>
+                  <div className="card">
+                    <strong>Chords Timeline ({(latestAnalysis.data?.chords || []).length})</strong>
+                    <div className="chord-strip">
+                      {(latestAnalysis.data?.chords || []).slice(0, 64).map((c: any, idx: number) => (
+                        <span key={idx} className="chord-pill" title={`${c.start}s - ${c.end}s`}>
+                          {c.label} <span className="muted">{c.start}s</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  {(latestAnalysis.warnings || []).length > 0 && (
+                    <div className="card" style={{ borderColor: "var(--warn)" }}>
+                      <strong>Warnings</strong>
+                      <ul>{(latestAnalysis.warnings || []).map((w: string, i: number) => <li key={i}>{w}</li>)}</ul>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {nav === "engine_manager" && (
+            <div className="card">
+              <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
+                <h3 style={{ margin: 0 }}>{tr("nav.engine_manager")}</h3>
+                <button className="btn primary" onClick={handleDiagnoseEngines}>{tr("action.diagnose_engines")}</button>
+              </div>
+              <table>
+                <thead><tr><th>Engine</th><th>Env</th><th>Code / Weight License</th><th>Health</th><th>Enabled</th></tr></thead>
+                <tbody>
+                  {engines.map((e) => (
+                    <tr key={e.engine_id}>
+                      <td>
+                        <strong>{e.name}</strong>
+                        <div className="muted">{e.engine_id} v{e.version}</div>
+                        {e.license_warning && <div style={{ color: "var(--warn)", fontSize: 11 }}>{e.license_warning}</div>}
+                      </td>
+                      <td><code>{e.runtime_env}</code></td>
+                      <td>{e.code_license}<div className="muted">Weights: {e.model_weight_license}</div></td>
+                      <td>
+                        <span className={`badge ${e.health_status === "healthy" ? "ok" : e.health_status === "unavailable" ? "err" : "warn"}`}>
+                          {e.health_status}
+                        </span>
+                        <div className="muted" style={{ fontSize: 11 }}>{e.health_detail}</div>
+                      </td>
+                      <td>
+                        <input type="checkbox" checked={!!e.enabled} onChange={(ev) => handleToggleEngine(e.engine_id, ev.target.checked)} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {nav === "settings" && settings && (
+            <div className="card">
+              <h3 style={{ marginTop: 0 }}>{tr("nav.settings")}</h3>
+              <div className="grid-2">
+                <label>Language<br />
+                  <select value={String(settings.language)} onChange={(e) => handleSaveSetting({ language: e.target.value })}>
+                    <option value="vi">Tiếng Việt</option>
+                    <option value="en">English</option>
+                  </select>
+                </label>
+                <label>Theme<br />
+                  <select value={String(settings.theme)} onChange={(e) => handleSaveSetting({ theme: e.target.value })}>
+                    <option value="dark">Dark (Workstation)</option>
+                    <option value="light">Light</option>
+                  </select>
+                </label>
+                <label>
+                  <input type="checkbox" checked={!!settings.allow_cloud_upload_audio}
+                    onChange={(e) => handleSaveSetting({ allow_cloud_upload_audio: e.target.checked })} /> Allow Cloud Audio Upload (Default: Off)
+                </label>
+                <label>
+                  <input type="checkbox" checked={!!settings.allow_cloud_upload_lyrics}
+                    onChange={(e) => handleSaveSetting({ allow_cloud_upload_lyrics: e.target.checked })} /> Allow Cloud Lyrics Upload (Default: Off)
+                </label>
+              </div>
+            </div>
+          )}
+
+          {!IMPLEMENTED.has(nav) && (
+            <div className="card">
+              <h3 style={{ marginTop: 0 }}>{tr(`nav.${nav}`, nav)} — <span className="badge warn">{tr("status.planned")}</span></h3>
+              <p className="muted">
+                {lang === "vi"
+                  ? "Module này chưa triển khai ở Phase 1 (được đánh dấu Planned trung thực, không hiển thị dữ liệu giả). Xem MASTER_PLAN.md để theo dõi lộ trình."
+                  : "This module is not yet implemented in Phase 1 (honestly marked Planned with zero fake data). See MASTER_PLAN.md for the roadmap."}
+              </p>
+            </div>
+          )}
+        </main>
+
+        {/* RIGHT SIDEBAR: AI PRODUCER AGENT */}
+        <aside className="rightbar">
+          <h4 style={{ marginTop: 0 }}>{tr("agent.title")} <span className="badge">P5</span></h4>
+          <p className="muted">{tr("agent.planned_note")}</p>
+          <div className="card">
+            <div className="muted">Recent Jobs ({jobs.length})</div>
+            {jobs.slice(0, 6).map((j) => (
+              <div key={j.id} style={{ marginTop: 6, fontSize: 12 }}>
+                <code>{j.kind}</code> — <span className={`badge ${j.status === "succeeded" ? "ok" : j.status === "failed" ? "err" : "warn"}`}>{j.status}</span>
+              </div>
+            ))}
+          </div>
+        </aside>
+      </div>
+
+      {/* BOTTOM TRANSPORT */}
+      <footer className="transport">
+        <audio
+          ref={audioRef}
+          src={audioSrc}
+          loop={loop}
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onTimeUpdate={(e) => setCurTime(e.currentTarget.currentTime)}
+          onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
+        />
+        <button className="btn primary" disabled={!audioSrc} onClick={() => (playing ? audioRef.current?.pause() : audioRef.current?.play())}>
+          {playing ? "Pause" : "Play"}
+        </button>
+        <button className="btn" disabled={!audioSrc} onClick={() => { if (audioRef.current) { audioRef.current.pause(); audioRef.current.currentTime = 0; } }}>
+          Stop
+        </button>
+        <button className={`btn ${loop ? "primary" : ""}`} disabled={!audioSrc} onClick={() => setLoop(!loop)}>
+          Loop
+        </button>
+        <span className="muted" style={{ minWidth: 90 }}>
+          {curTime.toFixed(1)}s / {duration.toFixed(1)}s
+        </span>
+        <input
+          type="range"
+          min={0}
+          max={duration || 1}
+          step={0.1}
+          value={curTime}
+          disabled={!audioSrc}
+          onChange={(e) => { if (audioRef.current) audioRef.current.currentTime = Number(e.target.value); }}
+          style={{ flex: 1 }}
+        />
+        <span className="muted">Vol</span>
+        <input
+          type="range"
+          min={0}
+          max={1}
+          step={0.05}
+          value={volume}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            setVolume(v);
+            if (audioRef.current) audioRef.current.volume = v;
+          }}
+          style={{ width: 80 }}
+        />
+      </footer>
+    </div>
+  );
+}

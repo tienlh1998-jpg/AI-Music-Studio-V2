@@ -1,11 +1,11 @@
 # HANDOFF.md — AI Music Studio V2
 
-- **Timestamp:** 2026-12-03 16:59 (+07:00)
+- **Timestamp:** 2026-12-03 17:05 (+07:00)
 - **Active Agent:** Gemini 4 Neon
-- **Current Objective:** Execute Phase 1 — Application Foundation (`T-101` Engine Registry, `T-102` Job Manager, `T-103` FastAPI Backend, `T-104` Desktop Shell, `T-105` Verification).
-- **Current Task ID:** `T-101`
-- **Last Completed Task:** `T-005` (Phase 0 COMPLETE & VERIFIED — 6/6 pytest passing, benchmarks recorded in `benchmarks/phase0_results.json`)
-- **Last Known Working State:** Phase 0 verified and committed; all 7 core modules tested on real fixtures; `pyloudnorm` error 0.000 LUFS; `librosa_engine` 100% chord accuracy on C major fixture.
+- **Current Objective:** Start Phase 2 — Core Music Intelligence (`T-201`: waveform peaks, MIDI export, structure/modulation improvements; `T-202`: WaveSurfer.js + visualization UI), then Phase 3/4.
+- **Current Task ID:** `T-201`
+- **Last Completed Task:** `T-105` (Phase 1 COMPLETE & VERIFIED — 9/9 pytest passing, `npm run build` 0 errors, live FastAPI `/health` 200 OK)
+- **Last Known Working State:** Phase 0 & Phase 1 fully verified and committed. Note: npm 12 blocks Electron postinstall until `cd apps/desktop; npm install-scripts approve electron` is run.
 
 ## Relevant Files
 
