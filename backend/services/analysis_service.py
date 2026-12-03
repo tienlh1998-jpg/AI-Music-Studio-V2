@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -146,3 +147,99 @@ def register_default_jobs(jm: JobManager, pm: ProjectManager) -> None:
         return {"cached": False, "analysis": res}
 
     jm.register("music_theory.audit", handle_music_theory, pool="light")
+
+    def handle_vocal_analyze(params: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+        from engines.vocal import ENGINE_ID as V_ID, ENGINE_VERSION as V_VER, analyze_vocal
+
+        project_id = params["project_id"]
+        version_id = params["audio_version_id"]
+        force = bool(params.get("force", False))
+
+        proj = pm.get(project_id)
+        ver = proj.get_version(version_id)
+        ck = cache_key(ver["sha256"], V_ID, V_VER, {})
+        if not force:
+            cached = proj.cached_analysis(ck)
+            if cached is not None:
+                ctx.report(1.0, "Loaded vocal analysis from cache")
+                return {"cached": True, "analysis": cached}
+
+        t0 = time.perf_counter()
+        y, sr = audio_io.load(proj.path(ver["relative_path"]), mono=True)
+        vdata = analyze_vocal(y, sr, progress=lambda p, m: ctx.report(p, m))
+        warnings = list(vdata.pop("warnings", []))
+        res = AnalysisResult(
+            id=new_id("an_"),
+            audio_version_id=version_id,
+            analysis_type="vocal",
+            engine_id=V_ID,
+            engine_version=V_VER,
+            config={},
+            input_hash=ver["sha256"],
+            cache_key=ck,
+            duration_s=round(time.perf_counter() - t0, 3),
+            status="ok",
+            confidence=vdata.get("voiced_ratio"),
+            warnings=warnings,
+            data=vdata,
+        ).model_dump(mode="json")
+        proj.store_analysis(res)
+        ctx.report(1.0, "Vocal analysis saved")
+        return {"cached": False, "analysis": res}
+
+    jm.register("vocal.analyze", handle_vocal_analyze, pool="light")
+
+    def handle_separation(params: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+        from engines.separation import ENGINE_ID as S_ID, ENGINE_VERSION as S_VER, run_demucs_separation
+
+        project_id = params["project_id"]
+        version_id = params["audio_version_id"]
+        model = str(params.get("model") or "htdemucs")
+        threads = int(params.get("threads") or 8)
+
+        proj = pm.get(project_id)
+        ver = proj.get_version(version_id)
+        src_path = proj.path(ver["relative_path"])
+        out_dir = proj.derived_path(f"stems_{ver['id']}_{model}")
+
+        sep_res = run_demucs_separation(
+            src_path,
+            out_dir,
+            model=model,
+            threads=threads,
+            progress=lambda p, m: ctx.report(p, m),
+            is_cancelled=lambda: ctx.cancelled,
+        )
+        registered_stems: dict[str, Any] = {}
+        for stem_name, stem_path_str in sep_res["stems"].items():
+            sv = proj.add_derived_version(
+                parent_version_id=version_id,
+                file_path=Path(stem_path_str),
+                processing=[{"op": "stem_separation", "engine": S_ID, "model": model, "stem": stem_name}],
+                label=f"stem:{stem_name}",
+                asset_kind="stem",
+                asset_name=f"{ver['asset_name']} [{stem_name}]",
+            )
+            registered_stems[stem_name] = sv
+
+        ck = cache_key(ver["sha256"], S_ID, S_VER, {"model": model})
+        res = AnalysisResult(
+            id=new_id("an_"),
+            audio_version_id=version_id,
+            analysis_type="stem_separation",
+            engine_id=S_ID,
+            engine_version=S_VER,
+            model_version=model,
+            config={"model": model},
+            input_hash=ver["sha256"],
+            cache_key=ck,
+            duration_s=sep_res["duration_s"],
+            status="ok",
+            confidence=None,
+            warnings=sep_res["quality"]["warnings"] + [sep_res["license_warning"]],
+            data={"stems": registered_stems, "quality": sep_res["quality"], "device": sep_res["device"]},
+        ).model_dump(mode="json")
+        proj.store_analysis(res)
+        return {"analysis": res}
+
+    jm.register("separation.demucs", handle_separation, pool="heavy")

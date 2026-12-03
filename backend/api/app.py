@@ -67,6 +67,16 @@ class TheoryAuditReq(BaseModel):
     force: bool = False
 
 
+class VocalAuditReq(BaseModel):
+    audio_version_id: str
+    force: bool = False
+
+
+class SeparateReq(BaseModel):
+    audio_version_id: str
+    model: str = "htdemucs"
+
+
 class ToggleEngineReq(BaseModel):
     enabled: bool
 
@@ -307,6 +317,23 @@ def create_app(
             "music_theory.audit",
             params={"project_id": project_id, "audio_version_id": req.audio_version_id,
                     "genre": req.genre, "force": req.force},
+        )
+
+    @app.post("/projects/{project_id}/vocal-audit", status_code=202, dependencies=[Depends(require_auth)])
+    def start_vocal_audit(project_id: str, req: VocalAuditReq) -> dict[str, Any]:
+        pm.get(project_id).get_version(req.audio_version_id)
+        return jm.submit(
+            "vocal.analyze",
+            params={"project_id": project_id, "audio_version_id": req.audio_version_id, "force": req.force},
+        )
+
+    @app.post("/projects/{project_id}/separate", status_code=202, dependencies=[Depends(require_auth)])
+    def start_separation(project_id: str, req: SeparateReq) -> dict[str, Any]:
+        pm.get(project_id).get_version(req.audio_version_id)
+        return jm.submit(
+            "separation.demucs",
+            params={"project_id": project_id, "audio_version_id": req.audio_version_id,
+                    "model": req.model, "threads": int(settings.get("cpu_threads", 8))},
         )
 
     # ------------------------------------------------------------------ jobs

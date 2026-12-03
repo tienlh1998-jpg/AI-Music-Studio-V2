@@ -35,10 +35,15 @@ Statuses: `TODO` | `IN_PROGRESS` | `BLOCKED` | `TESTING` | `DONE` | `VERIFIED`
 |---|---|---|---|---|---|---|
 | T-400 | P0 | Music Theory Doctor rule engine (`engines/music_theory/doctor.py`), Roman numerals, cadences, bass & melody compatibility, non-error tension guardrails, API, UI auditioning & regression tests | T-202 | Detects injected clashes on fixtures AND 0 false-positive technical issues on valid diatonic/passing/jazz/borrowed music | `.\.venv\Scripts\python.exe -m pytest tests/unit/test_music_theory_doctor.py -v` | VERIFIED |
 
-## Phase 3, 5–10 (Remaining Roadmap)
+## Phase 3 (P1) — Stem Separation & Vocal Doctor
 
-- **T-300 (P1):** Stem Separation Studio (`demucs` worker + quality check) & Vocal Doctor (`pYIN` pitch/vibrato/timing) — **NEXT**
-- **T-500 (P1):** AI Producer Agent (multi-provider, tool registry, Advisor/Copilot/Autopilot, security boundaries) & Suno Production Studio + Comparison Lab (MVP)
+| ID | Priority | Description | Dependencies | Acceptance Criteria | Verification Command | Status |
+|---|---|---|---|---|---|---|
+| T-300 | P1 | Vocal Doctor (`engines/vocal/doctor.py`), Stem Separation isolated worker + Quality Auditor (`engines/separation/`), API & tests | T-105 | Vocal Doctor detects vibrato & +40c detune on fixture; Stem Auditor measures reconstruction SNR & bleed; API tests pass | `.\.venv\Scripts\python.exe -m pytest tests/unit/test_vocal_and_separation.py -v` | VERIFIED |
+
+## Phase 5–10 (Remaining Roadmap)
+
+- **T-500 (P1 — MVP):** AI Producer Agent (multi-provider, tool registry, Advisor/Copilot/Autopilot, security boundaries) & Suno Production Studio + Comparison Lab — **IN_PROGRESS**
 - **T-600 (P2):** Vietnamese Vocal Intelligence (PhoWhisper/faster-whisper baseline, syllable/tone research & benchmark)
 - **T-700 (P2):** Audio Editor & REAPER Integration (port V1 File-IPC + Lua bridge cleanly)
 - **T-800 (P2):** AI Mixing & Mastering Studio (permissive SciPy/NumPy DSP chain + pyloudnorm + true peak + A/B)

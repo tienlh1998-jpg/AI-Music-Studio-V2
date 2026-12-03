@@ -203,6 +203,19 @@ def build_default_registry() -> EngineRegistry:
         health_check=_check_import("engines.music_theory.doctor"),
     ))
     reg.register(EngineSpec(
+        engine_id="vocal.pyin_doctor",
+        name="Vocal Doctor (pYIN Pitch, Vibrato & Sibilance Analyzer)",
+        version="0.1.0",
+        capabilities=["vocal_f0", "pitch_stability", "vibrato", "vocal_range", "sibilance"],
+        input_schema="AudioVersion",
+        output_schema="AnalysisResult[vocal]",
+        hardware_requirements="CPU",
+        runtime_requirements="Python 3.12 (.venv), librosa + scipy",
+        supported_platforms=["win32", "linux", "darwin"],
+        code_license="ISC / BSD",
+        health_check=_check_import("engines.vocal.doctor"),
+    ))
+    reg.register(EngineSpec(
         engine_id="midi.music21_pretty",
         name="Music21 & PrettyMIDI Symbolic Engine",
         version="0.1.0",
