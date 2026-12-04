@@ -551,13 +551,100 @@ def create_app(
         name="analyze_audio",
         description="Submit local Music Intelligence analysis job",
         permission="compute_local",
-        fn=lambda a: jm.submit("music_intelligence.analyze", params=a),
+        fn=lambda a: jm.submit("music_intelligence.analyze", params={"project_id": a["project_id"], "audio_version_id": a["audio_version_id"]}),
+    ))
+    ai_tools.register(ToolDef(
+        name="analyze_music_theory",
+        description="Submit Music Theory Doctor audit job",
+        permission="compute_local",
+        fn=lambda a: jm.submit("music_theory.audit", params={"project_id": a["project_id"], "audio_version_id": a["audio_version_id"], "genre": a.get("genre", "pop")}),
+    ))
+    ai_tools.register(ToolDef(
+        name="analyze_vocal",
+        description="Submit Vocal Doctor pitch/vibrato audit job",
+        permission="compute_local",
+        fn=lambda a: jm.submit("vocal.analyze", params={"project_id": a["project_id"], "audio_version_id": a["audio_version_id"]}),
     ))
     ai_tools.register(ToolDef(
         name="diagnose_engines",
         description="Run health checks on registered local engines",
         permission="read_only",
-        fn=lambda _a: {"engines": registry.diagnose_all()},
+        fn=lambda _a: {"engines": registry.diagnose_all(), "summary": f"Diagnosed {len(registry.list())} engines"},
+    ))
+
+    def _tool_master_audio(a: dict[str, Any]) -> dict[str, Any]:
+        from backend.core.utils import new_id
+        from engines.dsp import PRESETS, render_dsp_chain
+
+        p = pm.get(a["project_id"])
+        vid = a["audio_version_id"]
+        v = p.get_version(vid)
+        preset = str(a.get("preset") or "streaming_balanced_-14")
+        steps = PRESETS.get(preset, PRESETS["streaming_balanced_-14"])
+        dst = p.derived_path(f"{new_id('ms_')}.mp3")
+        rep = render_dsp_chain(p.path(v["relative_path"]), dst, steps)
+        nv = p.add_derived_version(vid, dst, processing=steps, label=str(a.get("label") or f"ai_{preset}"))
+        af = rep["after"]
+        return {"version_id": nv["id"], "label": nv["label"], "summary": f"Mastered '{nv['label']}' -> {af['integrated_lufs']} LUFS, True Peak {af['true_peak_dbtp']} dBTP, Clip {af['clipped_samples']}"}
+
+    def _tool_repair_and_remix(a: dict[str, Any]) -> dict[str, Any]:
+        from backend.core.utils import new_id
+        from engines.dsp.repair import attenuate_clash_regions, remix_stems_and_master, repair_vocal_pitch_segments
+
+        p = pm.get(a["project_id"])
+        src_vid = a.get("source_version_id") or a["audio_version_id"]
+        all_v = p.list_versions()
+        stems: dict[str, Path] = {}
+        for v in all_v:
+            if v.get("parent_version_id") == src_vid and str(v.get("label", "")).startswith("stem:") and not str(v.get("label")).endswith("_repaired"):
+                stems[v["label"].split(":", 1)[1]] = p.path(v["relative_path"])
+        if not stems:
+            raise RuntimeError("Chưa có stem tách sẵn cho phiên bản này. Hãy chạy Tách 4 Stems trước.")
+
+        # Auto-derive fixes from latest Vocal Doctor (on vocals stem) & Theory Doctor if requested
+        vocal_fixes = list(a.get("vocal_fixes") or [])
+        bass_regions = list(a.get("bass_clash_regions") or [])
+        if a.get("auto_from_analyses", True) and not vocal_fixes:
+            vs = next((v for v in all_v if v.get("parent_version_id") == src_vid and v.get("label") == "stem:vocals"), None)
+            van = p.latest_analysis(vs["id"], "vocal") if vs else p.latest_analysis(src_vid, "vocal")
+            for pi in ((van or {}).get("data") or {}).get("pitch_issues", [])[:8]:
+                vocal_fixes.append({"start": pi["start"], "end": pi["end"], "cents_shift": -float(pi["cents_offset"])})
+        if a.get("auto_from_analyses", True) and not bass_regions:
+            tan = p.latest_analysis(src_vid, "music_theory")
+            for f in ((tan or {}).get("data") or {}).get("findings", []):
+                if f.get("rule_id") == "harmony.bass_chord_conflict" and f.get("category") in ("confirmed_technical_issue", "likely_issue"):
+                    bass_regions.append({"start": f["start"], "end": f["end"]})
+
+        if vocal_fixes and "vocals" in stems:
+            vdst = p.derived_path(f"{new_id('vfix_')}.wav")
+            repair_vocal_pitch_segments(stems["vocals"], vdst, vocal_fixes)
+            p.add_derived_version(src_vid, vdst, processing=[{"op": "ai_vocal_pitch_repair"}], label="stem:vocals_repaired")
+            stems["vocals"] = vdst
+        if bass_regions and "bass" in stems:
+            bdst = p.derived_path(f"{new_id('bfix_')}.wav")
+            attenuate_clash_regions(stems["bass"], bdst, bass_regions, attenuation_db=-6.0)
+            p.add_derived_version(src_vid, bdst, processing=[{"op": "ai_bass_attenuate"}], label="stem:bass_repaired")
+            stems["bass"] = bdst
+
+        out_p = p.derived_path(f"{new_id('rmx_')}.mp3")
+        preset = str(a.get("master_preset") or "streaming_balanced_-14")
+        rep = remix_stems_and_master(stems, out_p, stem_gains_db={"vocals": 0.5, "drums": 0.0, "bass": -0.5, "other": 0.0}, polish_vocals=True, master_preset=preset)
+        lbl = str(a.get("label") or "AI_Autopilot_Repaired")
+        nv = p.add_derived_version(src_vid, out_p, processing=[{"op": "ai_autopilot_repair_remix", "preset": preset}], label=lbl)
+        af = rep["after_master"]
+        return {"version_id": nv["id"], "label": lbl, "summary": f"Đã sửa {len(vocal_fixes)} điểm vocal + {len(bass_regions)} điểm bass & xuất '{lbl}' ({af['integrated_lufs']} LUFS, True Peak {af['true_peak_dbtp']} dBTP, Clip {af['clipped_samples']})"}
+
+    ai_tools.register(ToolDef(
+        name="master_audio",
+        description="Render non-destructive Mastering DSP chain (streaming_balanced_-14 / ballad_dynamic_-16)",
+        permission="modify_project",
+        fn=_tool_master_audio,
+    ))
+    ai_tools.register(ToolDef(
+        name="repair_and_remix",
+        description="Surgically fix vocal pitch issues + attenuate bass clashes on separated stems, remix all 4 stems & master to MP3",
+        permission="modify_project",
+        fn=_tool_repair_and_remix,
     ))
 
     @app.get("/ai/providers", dependencies=[Depends(require_auth)])
@@ -638,6 +725,7 @@ def create_app(
                 version_id=req.version_id,
                 provider_cfg=ProviderConfig(provider=req.provider, model=req.model, endpoint=req.endpoint),
                 secrets=secret_store,
+                tools=ai_tools,
                 allow_cloud=bool(settings.get("allow_cloud_upload_lyrics", False)),
                 custom_store=custom_providers,
             )

@@ -264,6 +264,21 @@ def _offline_chat_reply(message: str, ctx_text: str, raw: dict[str, Any]) -> str
     return f"**Tóm tắt dữ liệu đo thật của dự án (Local Offline Advisor):**\n{ctx_text}\n\n*Mẹo: Bạn có thể hỏi cụ thể về 'lỗi nhạc lý', 'vocal', 'mastering', hoặc 'prompt Suno' — hoặc chọn OpenAI/Claude/Gemini/Ollama trong Cài đặt để trò chuyện tự do hơn.*"
 
 
+def _parse_tool_calls(text: str) -> list[dict[str, Any]]:
+    import json
+    import re
+
+    calls: list[dict[str, Any]] = []
+    for m in re.finditer(r"```tool\s*(\{.*?\})\s*```", text, flags=re.DOTALL):
+        try:
+            obj = json.loads(m.group(1))
+            if isinstance(obj, dict) and isinstance(obj.get("tool"), str):
+                calls.append({"tool": obj["tool"], "args": obj.get("args") if isinstance(obj.get("args"), dict) else {}})
+        except json.JSONDecodeError:
+            continue
+    return calls
+
+
 def chat_with_producer(
     project: Project,
     user_message: str,
@@ -271,13 +286,18 @@ def chat_with_producer(
     version_id: str | None = None,
     provider_cfg: ProviderConfig | None = None,
     secrets: SecretStore | None = None,
+    tools: AIToolRegistry | None = None,
     allow_cloud: bool = False,
     custom_store: CustomProviderStore | None = None,
 ) -> dict[str, Any]:
-    """Multi-turn AI Producer chat persisted per project and grounded strictly in real audio evidence."""
+    """Multi-turn AI Producer chat persisted per project, grounded in real evidence, with permission-bounded tool execution."""
     msg = user_message.strip()
     if not msg:
         raise ValueError("Message must not be empty")
+    mode = mode.lower()
+    if mode not in MODE_PERMISSIONS:
+        raise ValueError(f"Invalid agent mode: {mode}")
+    allowed = MODE_PERMISSIONS[mode]
     cfg = provider_cfg or ProviderConfig(provider="local_offline")
     sec = secrets or SecretStore()
 
@@ -288,21 +308,64 @@ def chat_with_producer(
     history = project.list_chat_messages(limit=24)
     ctx_text, raw = _build_evidence_context(project, version_id)
 
+    versions = project.list_versions()
+    target_v = next((v for v in versions if v["id"] == version_id), versions[0] if versions else None)
+    target_vid = target_v["id"] if target_v else ""
+
+    tool_guide = ""
+    if tools and mode in ("copilot", "autopilot"):
+        avail = [t for t in tools.list() if t["permission"] in allowed]
+        if avail:
+            tool_lines = "\n".join(f"- {t['name']} ({t['permission']}): {t['description']}" for t in avail)
+            tool_guide = (
+                f"\n\n=== ACTIVE MODE: {mode.upper()} — REAL TOOL EXECUTION ENABLED ===\n"
+                "You CAN directly execute non-destructive audio tools in this app (originals are NEVER overwritten; "
+                "all edits create a new derived version). When the user asks you to fix, master, analyze, or export, "
+                "include one or more fenced ```tool JSON blocks in your reply:\n"
+                "```tool\n{\"tool\": \"<tool_name>\", \"args\": {\"project_id\": \"" + project.id + "\", \"audio_version_id\": \"" + target_vid + "\"}}\n```\n"
+                "Available tools in this mode:\n" + tool_lines + "\n"
+                "For `repair_and_remix`, you may pass `args`: `{\"project_id\": \"...\", \"source_version_id\": \"...\", \"auto_from_analyses\": true, \"master_preset\": \"streaming_balanced_-14\", \"label\": \"AI_Autopilot_Repaired\"}`.\n"
+                "For `master_audio`, pass `args`: `{\"project_id\": \"...\", \"audio_version_id\": \"...\", \"preset\": \"streaming_balanced_-14\"}`."
+            )
+
     usage: dict[str, Any] = {"total_tokens": 0}
     if cfg.provider == "local_offline":
         reply_text = _offline_chat_reply(msg, ctx_text, raw)
     else:
         sys_prompt = (
-            "You are the AI Producer Assistant inside AI Music Studio V2 (AMS V2). "
+            "You are the AI Producer Agent inside AI Music Studio V2 (AMS V2). "
             "Respond concisely in the same language as the user (Vietnamese by default). "
             "Base ALL technical advice strictly on the REAL measured audio evidence below. "
             "Never fabricate numbers, never equate intentional musical tension with errors, "
             "and always cite exact timestamps when mentioning issues.\n\n"
-            f"=== MEASURED PROJECT EVIDENCE ===\n{ctx_text}"
+            f"=== MEASURED PROJECT EVIDENCE ===\n{ctx_text}{tool_guide}"
         )
         resp = complete_chat(cfg, sys_prompt, history, sec, custom_store=custom_store)
         reply_text = resp.get("text") or _offline_chat_reply(msg, ctx_text, raw)
         usage = resp.get("usage") or {}
+
+    # Execute any allowlisted tool blocks emitted by the agent
+    executed_tools: list[dict[str, Any]] = []
+    if tools and mode in ("copilot", "autopilot"):
+        for call in _parse_tool_calls(reply_text):
+            tname = call["tool"]
+            targs = {"project_id": project.id, "audio_version_id": target_vid, "source_version_id": target_vid, **call["args"]}
+            try:
+                res = tools.execute(tname, targs, allowed)
+                executed_tools.append({"tool": tname, "status": "ok", "result": res})
+            except Exception as exc:
+                executed_tools.append({"tool": tname, "status": "error", "error": str(exc)})
+
+    if executed_tools:
+        summary_lines = ["\n\n---", "**[AMS V2 Autopilot — Kết quả thực thi công cụ thật]:**"]
+        for ex in executed_tools:
+            if ex["status"] == "ok":
+                r = ex["result"]
+                detail = r.get("summary") or r.get("filename") or r.get("id") or "Done"
+                summary_lines.append(f"✅ `{ex['tool']}` → {detail}")
+            else:
+                summary_lines.append(f"❌ `{ex['tool']}` → {ex['error']}")
+        reply_text = reply_text + "\n".join(summary_lines)
 
     saved_reply = project.add_chat_message("assistant", reply_text, provider=cfg.provider, model=cfg.model)
     return {
@@ -311,5 +374,7 @@ def chat_with_producer(
         "mode": mode,
         "provider": cfg.provider,
         "model": cfg.model,
+        "executed_tools": executed_tools,
+        "refresh_project": any(e["status"] == "ok" for e in executed_tools),
         "usage": usage,
     }

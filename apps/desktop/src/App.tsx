@@ -366,6 +366,9 @@ export function App() {
         endpoint: selectedEndpoint || undefined,
       });
       setChatMessages(res.messages || []);
+      if (res.refresh_project) {
+        await openProject(activeProject.id);
+      }
       setError(null);
       setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: "smooth" }), 50);
     } catch (e: any) {
