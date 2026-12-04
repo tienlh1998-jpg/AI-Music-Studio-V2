@@ -59,6 +59,9 @@ CREATE TABLE IF NOT EXISTS analyses (
   created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS history (
   id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, data TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id TEXT PRIMARY KEY, role TEXT NOT NULL, content TEXT NOT NULL, provider TEXT DEFAULT '',
+  model TEXT DEFAULT '', created_at TEXT NOT NULL);
 """
 
 
@@ -321,6 +324,28 @@ class Project:
             r = con.execute("SELECT cache_key FROM analyses WHERE audio_version_id=? AND analysis_type=? "
                             "ORDER BY created_at DESC LIMIT 1", (audio_version_id, analysis_type)).fetchone()
         return self.cached_analysis(r[0]) if r else None
+
+    # ------------------------------------------------------------------ AI Producer chat history
+    def add_chat_message(self, role: str, content: str, provider: str = "", model: str = "") -> dict[str, Any]:
+        mid = new_id("cm_")
+        ts = _now()
+        with self.db() as con:
+            con.execute(
+                "INSERT INTO chat_messages(id, role, content, provider, model, created_at) VALUES(?,?,?,?,?,?)",
+                (mid, role, content, provider, model, ts),
+            )
+        return {"id": mid, "role": role, "content": content, "provider": provider, "model": model, "created_at": ts}
+
+    def list_chat_messages(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self.db() as con:
+            rows = con.execute(
+                "SELECT * FROM chat_messages ORDER BY created_at ASC LIMIT ?", (int(limit),)
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def clear_chat_messages(self) -> None:
+        with self.db() as con:
+            con.execute("DELETE FROM chat_messages")
 
     # ------------------------------------------------------------------ backup / package
     def backup(self) -> Path:

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ai.providers.base import CustomProviderStore, ProviderConfig, complete_text, is_local_provider
+from ai.providers.base import CustomProviderStore, ProviderConfig, complete_chat, complete_text, is_local_provider
 from ai.providers.secrets import SecretStore
 from ai.tools.registry import AIToolRegistry
 from backend.project_manager.manager import Project
@@ -142,5 +142,174 @@ def run_producer_agent(
         "comparison": comparison,
         "regeneration_plan": regen_plan,
         "report": llm_summary,
+        "usage": usage,
+    }
+
+
+def _fmt_time(sec: float) -> str:
+    m = int(sec // 60)
+    s = sec - m * 60
+    return f"{m}:{s:04.1f}"
+
+
+def _build_evidence_context(project: Project, version_id: str | None) -> tuple[str, dict[str, Any]]:
+    versions = project.list_versions()
+    target = next((v for v in versions if v["id"] == version_id), versions[0] if versions else None)
+    if not target:
+        return "Dự án chưa có file âm thanh nào.", {"has_audio": False}
+
+    mi = project.latest_analysis(target["id"], "music_intelligence")
+    th = project.latest_analysis(target["id"], "music_theory")
+    voc = project.latest_analysis(target["id"], "vocal")
+    # Also look for vocal analysis on separated vocals stem if available
+    voc_stem = next((v for v in versions if v.get("label") == "stem:vocals"), None)
+    voc_stem_an = project.latest_analysis(voc_stem["id"], "vocal") if voc_stem else None
+    best_voc = voc_stem_an or voc
+
+    lines = [
+        f"Project: {project.name} | Track: {target['asset_name']} ({target['label']}, {target['duration_s']:.1f}s, {target['sample_rate']} Hz)",
+        f"Total versions/stems in project: {len(versions)}",
+    ]
+    if mi:
+        d = mi["data"]
+        loud = d.get("loudness") or {}
+        lines.append(
+            f"- Music Intelligence: BPM={d.get('tempo', {}).get('global_bpm')} (stability={d.get('tempo', {}).get('stability')}), "
+            f"Key={d.get('key', {}).get('tonic')} {d.get('key', {}).get('mode')} (conf={d.get('key', {}).get('confidence')}), "
+            f"LUFS={loud.get('integrated_lufs')}, Peak={loud.get('sample_peak_dbfs')} dBFS, Clip={loud.get('clipped_samples')}, "
+            f"Stereo={loud.get('stereo_correlation')}, Chords={len(d.get('chords') or [])}."
+        )
+    if th:
+        td = th["data"]
+        s = td.get("summary") or {}
+        issues = [f for f in (td.get("findings") or []) if f.get("category") in ("confirmed_technical_issue", "likely_issue")]
+        lines.append(
+            f"- Music Theory Doctor: {s.get('technical_issue_count', 0)} technical issues, "
+            f"{(s.get('by_category') or {}).get('intentional_musical_tension', 0)} intentional tension notes (not errors)."
+        )
+        for f in issues[:6]:
+            lines.append(f"  * [{_fmt_time(f['start'])}–{_fmt_time(f['end'])}] {f['title']} — {f['explanation']}")
+    if best_voc:
+        vd = best_voc["data"]
+        vr = vd.get("vocal_range") or {}
+        vib = vd.get("vibrato") or {}
+        p_issues = vd.get("pitch_issues") or []
+        src_note = "isolated vocals stem" if best_voc is voc_stem_an else "full mix"
+        lines.append(
+            f"- Vocal Doctor ({src_note}): Range={vr.get('min_note')}–{vr.get('max_note')}, "
+            f"Vibrato={vib.get('mean_rate_hz')} Hz (±{vib.get('mean_extent_cents')}c), "
+            f"Sibilance={vd.get('sibilance_ratio')}, Pitch issues={len(p_issues)}."
+        )
+        for pi in p_issues[:5]:
+            lines.append(f"  * [{_fmt_time(pi['start'])}–{_fmt_time(pi['end'])}] {pi['note_name']} ({pi['cents_offset']:+.0f}c {pi['direction']})")
+
+    regen = build_regeneration_plan(
+        mi_data=(mi or {}).get("data"),
+        theory_data=(th or {}).get("data"),
+        vocal_data=(best_voc or {}).get("data"),
+    )
+    if regen["improved_style_prompt"]:
+        lines.append(f"- Suggested Suno prompt hints: {regen['improved_style_prompt']}")
+
+    return "\n".join(lines), {"has_audio": True, "mi": mi, "th": th, "voc": best_voc, "regen": regen}
+
+
+def _offline_chat_reply(message: str, ctx_text: str, raw: dict[str, Any]) -> str:
+    q = message.lower()
+    if not raw.get("has_audio"):
+        return "Dự án hiện chưa có file âm thanh nào. Bạn hãy nhập nhạc ở tab **Thư viện Media** rồi chạy **Phân tích Âm nhạc** trước nhé."
+
+    if any(k in q for k in ("suno", "prompt", "tạo lại", "regen")):
+        rg = raw.get("regen") or {}
+        return (
+            f"Dựa trên dữ liệu đo thực tế ({rg.get('issue_count', 0)} điểm cần lưu ý, khuyến nghị: **{rg.get('overall_recommendation')}**):\n"
+            f"• **Gợi ý bổ sung Style Prompt Suno:** `{rg.get('improved_style_prompt') or 'giữ nguyên cấu trúc hiện tại, âm thanh đã cân bằng'}`\n"
+            f"• **Negative tags gợi ý:** `{', '.join(rg.get('suggested_negative_tags') or ['clipping distortion', 'muddy bass'])}`"
+        )
+    if any(k in q for k in ("nhạc lý", "hợp âm", "theory", "lỗi", "bass", "1:36")):
+        th = raw.get("th")
+        if not th:
+            return "Chưa có kết quả **Bác sĩ Nhạc lý** cho phiên bản này. Bạn vào tab **Bác sĩ Nhạc lý** bấm **Kiểm định Nhạc lý** nhé."
+        issues = [f for f in th["data"].get("findings", []) if f.get("category") in ("confirmed_technical_issue", "likely_issue")]
+        if not issues:
+            return "Bác sĩ Nhạc lý không phát hiện xung đột kỹ thuật nào đáng lo ngại (các nốt màu sắc/hợp âm mượn đều là tension hợp lệ)."
+        bullets = "\n".join(f"• **{_fmt_time(f['start'])}–{_fmt_time(f['end'])}**: {f['title']} — {(f.get('repairs') or [{}])[0].get('description', '')}" for f in issues[:6])
+        return f"Có **{len(issues)} điểm nhạc lý đáng nghe lại** (đã tách biệt với tension nghệ thuật):\n{bullets}"
+    if any(k in q for k in ("vocal", "giọng", "cao độ", "hát", "phô", "vibrato")):
+        voc = raw.get("voc")
+        if not voc:
+            return "Chưa có kết quả **Bác sĩ Vocal**. Bạn vào tab **Bác sĩ Vocal** (tốt nhất là chạy trên stem `vocals` sau khi tách) rồi hỏi lại tôi nhé!"
+        vd = voc["data"]
+        vr = vd.get("vocal_range") or {}
+        vib = vd.get("vibrato") or {}
+        pi = vd.get("pitch_issues") or []
+        top = "\n".join(f"• **{_fmt_time(p['start'])}**: nốt {p['note_name']} lệch {p['cents_offset']:+.0f} cents ({p['direction']})" for p in pi[:5])
+        return (
+            f"**Chẩn đoán Vocal thực tế:**\n"
+            f"• Dải giọng: **{vr.get('min_note')} – {vr.get('max_note')}** | Vibrato: **{vib.get('mean_rate_hz')} Hz** (±{vib.get('mean_extent_cents')}c) | Sibilance: `{vd.get('sibilance_ratio')}`\n"
+            f"• Có **{len(pi)}** điểm lệch cao độ ≥25c:\n{top or '• Không có nốt nào lệch đáng kể.'}"
+        )
+    if any(k in q for k in ("master", "lufs", "to", "nhỏ", "clip", "mix")):
+        mi = raw.get("mi")
+        if not mi:
+            return "Chưa có dữ liệu loudness. Hãy chạy **Phân tích Âm nhạc** trước."
+        ld = mi["data"].get("loudness") or {}
+        return (
+            f"**Thông số Mix/Master đo thật:**\n"
+            f"• Integrated LUFS: **{ld.get('integrated_lufs')} LUFS** (mục tiêu streaming phổ biến: `-14 LUFS`, ballad dynamic: `-16 LUFS`)\n"
+            f"• Peak: **{ld.get('sample_peak_dbfs')} dBFS** | Clipping: **{ld.get('clipped_samples')}** | Stereo correlation: **{ld.get('stereo_correlation')}**\n"
+            f"• Bạn có thể vào tab **Mastering AI** chọn preset phù hợp để render bản mới an toàn True Peak ≤ `-1.0 dBTP`."
+        )
+
+    return f"**Tóm tắt dữ liệu đo thật của dự án (Local Offline Advisor):**\n{ctx_text}\n\n*Mẹo: Bạn có thể hỏi cụ thể về 'lỗi nhạc lý', 'vocal', 'mastering', hoặc 'prompt Suno' — hoặc chọn OpenAI/Claude/Gemini/Ollama trong Cài đặt để trò chuyện tự do hơn.*"
+
+
+def chat_with_producer(
+    project: Project,
+    user_message: str,
+    mode: str = "advisor",
+    version_id: str | None = None,
+    provider_cfg: ProviderConfig | None = None,
+    secrets: SecretStore | None = None,
+    allow_cloud: bool = False,
+    custom_store: CustomProviderStore | None = None,
+) -> dict[str, Any]:
+    """Multi-turn AI Producer chat persisted per project and grounded strictly in real audio evidence."""
+    msg = user_message.strip()
+    if not msg:
+        raise ValueError("Message must not be empty")
+    cfg = provider_cfg or ProviderConfig(provider="local_offline")
+    sec = secrets or SecretStore()
+
+    if not is_local_provider(cfg.provider, cfg.endpoint, custom_store) and not allow_cloud:
+        raise PermissionError("Cloud LLM provider blocked. Enable 'Allow Cloud AI / Lyrics' in Settings or switch to Local Offline / Ollama.")
+
+    project.add_chat_message("user", msg, provider=cfg.provider, model=cfg.model)
+    history = project.list_chat_messages(limit=24)
+    ctx_text, raw = _build_evidence_context(project, version_id)
+
+    usage: dict[str, Any] = {"total_tokens": 0}
+    if cfg.provider == "local_offline":
+        reply_text = _offline_chat_reply(msg, ctx_text, raw)
+    else:
+        sys_prompt = (
+            "You are the AI Producer Assistant inside AI Music Studio V2 (AMS V2). "
+            "Respond concisely in the same language as the user (Vietnamese by default). "
+            "Base ALL technical advice strictly on the REAL measured audio evidence below. "
+            "Never fabricate numbers, never equate intentional musical tension with errors, "
+            "and always cite exact timestamps when mentioning issues.\n\n"
+            f"=== MEASURED PROJECT EVIDENCE ===\n{ctx_text}"
+        )
+        resp = complete_chat(cfg, sys_prompt, history, sec, custom_store=custom_store)
+        reply_text = resp.get("text") or _offline_chat_reply(msg, ctx_text, raw)
+        usage = resp.get("usage") or {}
+
+    saved_reply = project.add_chat_message("assistant", reply_text, provider=cfg.provider, model=cfg.model)
+    return {
+        "reply": saved_reply,
+        "messages": project.list_chat_messages(limit=50),
+        "mode": mode,
+        "provider": cfg.provider,
+        "model": cfg.model,
         "usage": usage,
     }

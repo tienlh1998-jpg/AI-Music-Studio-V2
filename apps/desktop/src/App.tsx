@@ -59,8 +59,10 @@ export function App() {
   const [sunoBuilt, setSunoBuilt] = useState<any | null>(null);
   const [sunoPlan, setSunoPlan] = useState<any | null>(null);
   const [agentMode, setAgentMode] = useState<"advisor" | "copilot" | "autopilot">("advisor");
-  const [agentGoal, setAgentGoal] = useState("Phân tích & so sánh các phiên bản bài hát");
-  const [agentOutput, setAgentOutput] = useState<any | null>(null);
+  const [chatMessages, setChatMessages] = useState<any[]>([]);
+  const [chatInput, setChatInput] = useState("");
+  const [chatSending, setChatSending] = useState(false);
+  const chatEndRef = useRef<HTMLDivElement | null>(null);
   const [aiProviders, setAiProviders] = useState<any[]>([]);
   const [maskedKeys, setMaskedKeys] = useState<Record<string, string>>({});
   const [selectedProvider, setSelectedProvider] = useState("local_offline");
@@ -203,11 +205,15 @@ export function App() {
       setActiveProject(p);
       if (p.versions?.length) setActiveVersion(p.versions[0]);
       else setActiveVersion(null);
-      const an = await api.get<any[]>(`/projects/${id}/analyses`);
+      const [an, chatRes] = await Promise.all([
+        api.get<any[]>(`/projects/${id}/analyses`),
+        api.get<any[]>(`/projects/${id}/chat`).catch(() => []),
+      ]);
       setLatestAnalysis(an.find((a) => a.analysis_type === "music_intelligence") || null);
       setTheoryAudit(an.find((a) => a.analysis_type === "music_theory") || null);
       setVocalAudit(an.find((a) => a.analysis_type === "vocal") || null);
       setStemReport(an.find((a) => a.analysis_type === "stem_separation") || null);
+      setChatMessages(chatRes || []);
       setError(null);
     } catch (e: any) {
       setError(e.message);
@@ -344,20 +350,36 @@ export function App() {
     } catch (e: any) { setError(e.message); }
   };
 
-  const handleRunAgent = async () => {
-    if (!api || !activeProject) return;
+  const handleSendChat = async (overrideMsg?: string) => {
+    const text = (overrideMsg ?? chatInput).trim();
+    if (!api || !activeProject || !text || chatSending) return;
+    setChatSending(true);
+    if (!overrideMsg) setChatInput("");
+    setChatMessages((prev) => [...prev, { id: "pending", role: "user", content: text }]);
     try {
-      setAgentOutput(await api.post<any>("/ai/agent/run", {
-        project_id: activeProject.id,
-        goal: agentGoal,
+      const res = await api.post<any>(`/projects/${activeProject.id}/chat`, {
+        message: text,
         mode: agentMode,
         version_id: activeVersion?.id,
         provider: selectedProvider,
         model: selectedModel,
         endpoint: selectedEndpoint || undefined,
-      }));
+      });
+      setChatMessages(res.messages || []);
       setError(null);
-    } catch (e: any) { setError(e.message); }
+      setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: "smooth" }), 50);
+    } catch (e: any) {
+      setChatMessages((prev) => prev.filter((m) => m.id !== "pending"));
+      setError(e.message);
+    } finally {
+      setChatSending(false);
+    }
+  };
+
+  const handleClearChat = async () => {
+    if (!api || !activeProject) return;
+    await api.del(`/projects/${activeProject.id}/chat`);
+    setChatMessages([]);
   };
 
   const handleSelectProvider = (pid: string) => {
@@ -1274,42 +1296,103 @@ export function App() {
           )}
         </main>
 
-        {/* RIGHT SIDEBAR: AI PRODUCER AGENT */}
+        {/* RIGHT SIDEBAR: AI PRODUCER CHAT */}
         <aside className="rightbar">
-          <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+          <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
             <h4 style={{ margin: 0 }}>{tr("agent.title")}</h4>
-            <button className="btn" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => setNav("settings")}>
-              + Model
-            </button>
+            <div className="row" style={{ gap: 4 }}>
+              <button className="btn" style={{ padding: "2px 6px", fontSize: 11 }} onClick={handleClearChat} disabled={!chatMessages.length} title="Clear chat">
+                Clear
+              </button>
+              <button className="btn" style={{ padding: "2px 6px", fontSize: 11 }} onClick={() => setNav("settings")}>
+                + Model
+              </button>
+            </div>
           </div>
-          <select value={selectedProvider} onChange={(e) => handleSelectProvider(e.target.value)} style={{ width: "100%", marginBottom: 6 }}>
-            {aiProviders.map((p) => (
-              <option key={p.id} value={p.id}>{p.name}</option>
-            ))}
-          </select>
-          <input value={selectedModel} onChange={(e) => setSelectedModel(e.target.value)} style={{ width: "100%", marginBottom: 6 }} placeholder="Model ID" />
-          <div className="row" style={{ marginBottom: 6 }}>
-            <select value={agentMode} onChange={(e) => setAgentMode(e.target.value as any)} style={{ flex: 1 }}>
+
+          <div className="row" style={{ gap: 4, marginBottom: 4 }}>
+            <select value={selectedProvider} onChange={(e) => handleSelectProvider(e.target.value)} style={{ flex: 1, minWidth: 0, fontSize: 11.5, padding: "4px 6px" }}>
+              {aiProviders.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+            <select value={agentMode} onChange={(e) => setAgentMode(e.target.value as any)} style={{ width: 90, fontSize: 11.5, padding: "4px 6px" }}>
               <option value="advisor">ADVISOR</option>
               <option value="copilot">COPILOT</option>
               <option value="autopilot">AUTOPILOT</option>
             </select>
-            <button className="btn primary" disabled={!activeProject} onClick={handleRunAgent}>Run</button>
           </div>
-          <input value={agentGoal} onChange={(e) => setAgentGoal(e.target.value)} style={{ width: "100%", marginBottom: 8 }} />
-          {agentOutput && (
-            <div className="card" style={{ whiteSpace: "pre-wrap", fontSize: 12 }}>
-              {agentOutput.report}
+          <input value={selectedModel} onChange={(e) => setSelectedModel(e.target.value)} style={{ width: "100%", fontSize: 11.5, padding: "4px 6px" }} placeholder="Model ID" />
+
+          {/* Multi-turn Chat Feed */}
+          <div className="chat-feed">
+            {!activeProject ? (
+              <div className="muted" style={{ fontSize: 12, padding: 6 }}>
+                {lang === "vi" ? "Mở một dự án để trò chuyện với AI Producer dựa trên dữ liệu đo thực tế." : "Open a project to chat with AI Producer grounded in real audio data."}
+              </div>
+            ) : chatMessages.length === 0 ? (
+              <div className="muted" style={{ fontSize: 12, padding: 6 }}>
+                {lang === "vi"
+                  ? `Xin chào! Tôi đã sẵn sàng đọc dữ liệu phân tích của "${activeProject.name}". Hãy chọn câu hỏi nhanh bên dưới hoặc nhắn bất cứ điều gì về bài hát.`
+                  : `Ready to discuss measured audio data for "${activeProject.name}". Pick a quick prompt below or ask anything.`}
+              </div>
+            ) : (
+              chatMessages.map((m) => (
+                <div key={m.id} className={`chat-bubble ${m.role}`}>
+                  {m.role === "assistant" && m.model && (
+                    <div style={{ fontSize: 10, opacity: 0.65, marginBottom: 3 }}>{m.provider} • {m.model}</div>
+                  )}
+                  {m.content}
+                </div>
+              ))
+            )}
+            {chatSending && <div className="chat-bubble assistant muted">Đang suy nghĩ...</div>}
+            <div ref={chatEndRef} />
+          </div>
+
+          {/* Quick Prompt Chips */}
+          {activeProject && (
+            <div className="chat-chips">
+              {[
+                lang === "vi" ? "Tóm tắt bài hát" : "Summarize track",
+                lang === "vi" ? "Giải thích lỗi nhạc lý" : "Explain theory issues",
+                lang === "vi" ? "Kiểm tra vocal" : "Check vocal",
+                lang === "vi" ? "Gợi ý prompt Suno" : "Suno prompt hints",
+              ].map((chip) => (
+                <button key={chip} className="chat-chip" disabled={chatSending} onClick={() => handleSendChat(chip)}>
+                  {chip}
+                </button>
+              ))}
             </div>
           )}
-          <div className="card">
-            <div className="muted">Recent Jobs ({jobs.length})</div>
-            {jobs.slice(0, 6).map((j) => (
-              <div key={j.id} style={{ marginTop: 6, fontSize: 12 }}>
-                <code>{j.kind}</code> — <span className={`badge ${j.status === "succeeded" ? "ok" : j.status === "failed" ? "err" : "warn"}`}>{j.status}</span>
-              </div>
-            ))}
+
+          {/* Chat Composer */}
+          <div className="row" style={{ gap: 4 }}>
+            <input
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSendChat(); } }}
+              placeholder={lang === "vi" ? "Hỏi AI Producer về bài hát..." : "Ask AI Producer about this track..."}
+              disabled={!activeProject || chatSending}
+              style={{ flex: 1, minWidth: 0 }}
+            />
+            <button className="btn primary" disabled={!activeProject || !chatInput.trim() || chatSending} onClick={() => handleSendChat()}>
+              {lang === "vi" ? "Gửi" : "Send"}
+            </button>
           </div>
+
+          {/* Compact Recent Jobs */}
+          {jobs.length > 0 && (
+            <div style={{ marginTop: 8, paddingTop: 6, borderTop: "1px solid var(--border)", fontSize: 11 }}>
+              <div className="muted" style={{ marginBottom: 3 }}>Recent Jobs ({jobs.length})</div>
+              {jobs.slice(0, 3).map((j) => (
+                <div key={j.id} style={{ display: "flex", justifyContent: "space-between", marginTop: 2 }}>
+                  <code>{j.kind}</code>
+                  <span className={`badge ${j.status === "succeeded" ? "ok" : j.status === "failed" ? "err" : "warn"}`}>{j.status}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </aside>
       </div>
 

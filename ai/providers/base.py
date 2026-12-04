@@ -136,14 +136,14 @@ def test_connectivity(cfg: ProviderConfig, secrets: SecretStore, custom_store: C
     return {"ok": True, "provider": cfg.provider, "detail": f"Configured for {endpoint} (no paid test tokens spent)"}
 
 
-def complete_text(
+def complete_chat(
     cfg: ProviderConfig,
     system_prompt: str,
-    user_prompt: str,
+    messages: list[dict[str, str]],
     secrets: SecretStore,
     custom_store: CustomProviderStore | None = None,
 ) -> dict[str, Any]:
-    """Send prompt to configured provider. Never assumes ChatGPT/Claude subscription grants API access."""
+    """Multi-turn chat completion across Ollama, OpenAI-compatible, Anthropic, and Gemini."""
     meta = resolve_provider_meta(cfg.provider, custom_store)
     kind = meta["kind"]
     endpoint = (cfg.endpoint or meta.get("default_endpoint") or "").rstrip("/")
@@ -151,11 +151,13 @@ def complete_text(
     if kind == "local":
         return {"provider": cfg.provider, "model": cfg.model, "text": None, "usage": {"total_tokens": 0}}
 
+    clean_msgs = [{"role": m["role"], "content": m["content"]} for m in messages if m.get("role") in ("user", "assistant")]
+
     if kind == "ollama":
         r = httpx.post(
             f"{endpoint}/api/chat",
             json={"model": cfg.model, "stream": False,
-                  "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]},
+                  "messages": [{"role": "system", "content": system_prompt}, *clean_msgs]},
             timeout=cfg.timeout_s,
         )
         r.raise_for_status()
@@ -172,7 +174,7 @@ def complete_text(
             f"{endpoint}/chat/completions",
             headers=headers,
             json={"model": cfg.model, "max_tokens": cfg.max_tokens,
-                  "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]},
+                  "messages": [{"role": "system", "content": system_prompt}, *clean_msgs]},
             timeout=cfg.timeout_s,
         )
         r.raise_for_status()
@@ -184,8 +186,7 @@ def complete_text(
         r = httpx.post(
             f"{endpoint}/messages",
             headers={"x-api-key": key or "", "anthropic-version": "2023-06-01"},
-            json={"model": cfg.model, "max_tokens": cfg.max_tokens, "system": system_prompt,
-                  "messages": [{"role": "user", "content": user_prompt}]},
+            json={"model": cfg.model, "max_tokens": cfg.max_tokens, "system": system_prompt, "messages": clean_msgs},
             timeout=cfg.timeout_s,
         )
         r.raise_for_status()
@@ -194,9 +195,13 @@ def complete_text(
         return {"provider": cfg.provider, "model": cfg.model, "text": txt, "usage": j.get("usage", {})}
 
     if kind == "gemini":
+        contents = [
+            {"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]}
+            for m in clean_msgs
+        ]
         r = httpx.post(
             f"{endpoint}/models/{cfg.model}:generateContent?key={key}",
-            json={"contents": [{"parts": [{"text": f"{system_prompt}\n\n{user_prompt}"}]}]},
+            json={"system_instruction": {"parts": [{"text": system_prompt}]}, "contents": contents},
             timeout=cfg.timeout_s,
         )
         r.raise_for_status()
@@ -205,3 +210,14 @@ def complete_text(
         return {"provider": cfg.provider, "model": cfg.model, "text": txt, "usage": j.get("usageMetadata", {})}
 
     raise ValueError(f"Unsupported provider kind: {kind}")
+
+
+def complete_text(
+    cfg: ProviderConfig,
+    system_prompt: str,
+    user_prompt: str,
+    secrets: SecretStore,
+    custom_store: CustomProviderStore | None = None,
+) -> dict[str, Any]:
+    """Single-turn wrapper over complete_chat."""
+    return complete_chat(cfg, system_prompt, [{"role": "user", "content": user_prompt}], secrets, custom_store)

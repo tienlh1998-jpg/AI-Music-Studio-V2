@@ -123,6 +123,15 @@ class AgentRunReq(BaseModel):
     endpoint: str | None = None
 
 
+class ChatReq(BaseModel):
+    message: str
+    mode: str = "advisor"
+    version_id: str | None = None
+    provider: str = "local_offline"
+    model: str = "local-rule-advisor"
+    endpoint: str | None = None
+
+
 class SetProviderKeyReq(BaseModel):
     provider: str
     api_key: str
@@ -609,6 +618,34 @@ def create_app(
             )
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc))
+
+    @app.get("/projects/{project_id}/chat", dependencies=[Depends(require_auth)])
+    def get_project_chat(project_id: str) -> list[dict[str, Any]]:
+        return pm.get(project_id).list_chat_messages(limit=50)
+
+    @app.post("/projects/{project_id}/chat", dependencies=[Depends(require_auth)])
+    def send_project_chat(project_id: str, req: ChatReq) -> dict[str, Any]:
+        from ai.agents.producer import chat_with_producer
+        from ai.providers.base import ProviderConfig
+
+        try:
+            return chat_with_producer(
+                project=pm.get(project_id),
+                user_message=req.message,
+                mode=req.mode,
+                version_id=req.version_id,
+                provider_cfg=ProviderConfig(provider=req.provider, model=req.model, endpoint=req.endpoint),
+                secrets=secret_store,
+                allow_cloud=bool(settings.get("allow_cloud_upload_lyrics", False)),
+                custom_store=custom_providers,
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc))
+
+    @app.delete("/projects/{project_id}/chat", dependencies=[Depends(require_auth)])
+    def clear_project_chat(project_id: str) -> dict[str, Any]:
+        pm.get(project_id).clear_chat_messages()
+        return {"ok": True}
 
     # ------------------------------------------------------------------ Phase 6, 7, 8: Vietnamese, Audio Editor, REAPER, DSP Mixing/Mastering
     @app.post("/projects/{project_id}/vietnamese-audit", dependencies=[Depends(require_auth)])

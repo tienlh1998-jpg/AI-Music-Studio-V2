@@ -99,4 +99,13 @@ def test_mvp_multi_version_compare_suno_and_ai_producer(tmp_path: Path) -> None:
         deleted = client.delete("/ai/providers/custom/together_custom", headers=h).json()
         assert not any(p["id"] == "together_custom" for p in deleted["providers"])
 
+        # 9. Multi-turn AI Producer Chat persistence & grounded answers
+        c1 = client.post(f"/projects/{pid}/chat", headers=h, json={"message": "Giải thích lỗi nhạc lý", "version_id": v_clash["id"]}).json()
+        assert len(c1["messages"]) == 2
+        assert "nhạc lý" in c1["reply"]["content"].lower() or "bass" in c1["reply"]["content"].lower()
+        c2 = client.post(f"/projects/{pid}/chat", headers=h, json={"message": "Gợi ý prompt Suno", "version_id": v_clash["id"]}).json()
+        assert len(c2["messages"]) == 4
+        assert client.delete(f"/projects/{pid}/chat", headers=h).status_code == 200
+        assert client.get(f"/projects/{pid}/chat", headers=h).json() == []
+
     app.state.job_manager.shutdown()
