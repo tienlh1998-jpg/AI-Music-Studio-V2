@@ -69,6 +69,10 @@ export class ApiClient {
     });
   }
 
+  del<T = unknown>(path: string) {
+    return this.req<T>(path, { method: "DELETE" });
+  }
+
   async uploadAudio(projectId: string, file: File) {
     const fd = new FormData();
     fd.append("file", file);

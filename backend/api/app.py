@@ -128,6 +128,22 @@ class SetProviderKeyReq(BaseModel):
     api_key: str
 
 
+class CustomProviderReq(BaseModel):
+    id: str
+    name: str
+    endpoint: str
+    default_model: str
+    kind: str = "openai_compatible"
+    requires_key: bool = True
+    api_key: str | None = None
+
+
+class TestProviderReq(BaseModel):
+    provider: str
+    model: str = ""
+    endpoint: str | None = None
+
+
 class VietnameseAuditReq(BaseModel):
     reference_lyrics: str
     audio_version_id: str | None = None
@@ -503,10 +519,12 @@ def create_app(
             current_style_prompt=current_prompt,
         )
 
+    from ai.providers.base import CustomProviderStore, all_providers, test_connectivity
     from ai.providers.secrets import SecretStore
     from ai.tools.registry import AIToolRegistry, ToolDef
 
     secret_store = SecretStore(root / "secrets.json")
+    custom_providers = CustomProviderStore(root / "custom_providers.json")
     ai_tools = AIToolRegistry()
     ai_tools.register(ToolDef(
         name="analyze_audio",
@@ -523,10 +541,8 @@ def create_app(
 
     @app.get("/ai/providers", dependencies=[Depends(require_auth)])
     def list_ai_providers() -> dict[str, Any]:
-        from ai.providers.base import SUPPORTED_PROVIDERS
-
         return {
-            "providers": SUPPORTED_PROVIDERS,
+            "providers": all_providers(custom_providers),
             "configured_keys_masked": secret_store.list_masked(),
             "tools": ai_tools.list(),
         }
@@ -535,6 +551,32 @@ def create_app(
     def set_provider_key(req: SetProviderKeyReq) -> dict[str, Any]:
         secret_store.set(req.provider, req.api_key)
         return {"ok": True, "configured_keys_masked": secret_store.list_masked()}
+
+    @app.post("/ai/providers/custom", status_code=201, dependencies=[Depends(require_auth)])
+    def add_custom_provider(req: CustomProviderReq) -> dict[str, Any]:
+        rec = custom_providers.upsert(
+            pid=req.id, name=req.name, endpoint=req.endpoint,
+            default_model=req.default_model, kind=req.kind, requires_key=req.requires_key,
+        )
+        if req.api_key and req.api_key.strip():
+            secret_store.set(rec["id"], req.api_key.strip())
+        return {"provider": rec, "providers": all_providers(custom_providers),
+                "configured_keys_masked": secret_store.list_masked()}
+
+    @app.delete("/ai/providers/custom/{provider_id}", dependencies=[Depends(require_auth)])
+    def delete_custom_provider(provider_id: str) -> dict[str, Any]:
+        custom_providers.delete(provider_id)
+        return {"ok": True, "providers": all_providers(custom_providers)}
+
+    @app.post("/ai/providers/test", dependencies=[Depends(require_auth)])
+    def test_provider(req: TestProviderReq) -> dict[str, Any]:
+        from ai.providers.base import ProviderConfig
+
+        return test_connectivity(
+            ProviderConfig(provider=req.provider, model=req.model, endpoint=req.endpoint),
+            secret_store,
+            custom_providers,
+        )
 
     @app.post("/ai/agent/run", dependencies=[Depends(require_auth)])
     def run_agent(req: AgentRunReq) -> dict[str, Any]:
@@ -551,6 +593,7 @@ def create_app(
                 secrets=secret_store,
                 tools=ai_tools,
                 allow_cloud=bool(settings.get("allow_cloud_upload_lyrics", False)),
+                custom_store=custom_providers,
             )
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc))

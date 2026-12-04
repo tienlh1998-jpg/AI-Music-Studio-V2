@@ -88,4 +88,15 @@ def test_mvp_multi_version_compare_suno_and_ai_producer(tmp_path: Path) -> None:
         assert "sk-1234567890abcdef" not in str(masked)
         assert masked["configured_keys_masked"]["openai"].startswith("sk-1")
 
+        # 8. Custom AI provider CRUD & connectivity check
+        added = client.post("/ai/providers/custom", headers=h, json={
+            "id": "together_custom", "name": "Together AI", "endpoint": "https://api.together.xyz/v1",
+            "default_model": "meta-llama/Llama-3.3-70B-Instruct-Turbo", "api_key": "tok-test-99999999"
+        }).json()
+        assert any(p["id"] == "together_custom" for p in added["providers"])
+        tested = client.post("/ai/providers/test", headers=h, json={"provider": "together_custom"}).json()
+        assert tested["ok"] is True
+        deleted = client.delete("/ai/providers/custom/together_custom", headers=h).json()
+        assert not any(p["id"] == "together_custom" for p in deleted["providers"])
+
     app.state.job_manager.shutdown()

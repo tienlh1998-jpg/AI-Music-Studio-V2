@@ -1,48 +1,139 @@
-"""Model-agnostic AI provider adapters (Local Offline, OpenAI, Anthropic, Gemini, Ollama, OpenAI-compatible)."""
+"""Model-agnostic AI provider adapters (Local Offline, Ollama, LM Studio, OpenAI, Anthropic, Gemini,
+OpenRouter, DeepSeek, Groq, xAI, and user-defined custom OpenAI-compatible providers).
+"""
 
 from __future__ import annotations
 
+import json
+import os
+import threading
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
 
 from ai.providers.secrets import SecretStore
+from backend.core.config import data_root
 
 
 @dataclass
 class ProviderConfig:
-    provider: str  # "local_offline" | "openai" | "anthropic" | "gemini" | "ollama" | "openai_compatible"
+    provider: str
     model: str = "local-rule-advisor"
     endpoint: str | None = None
     timeout_s: float = 45.0
     max_tokens: int = 1024
 
 
-SUPPORTED_PROVIDERS = [
-    {"id": "local_offline", "name": "Local Offline Advisor (Zero API Key)", "requires_key": False, "default_model": "local-rule-advisor"},
-    {"id": "ollama", "name": "Ollama (Local LLM)", "requires_key": False, "default_model": "llama3.1", "default_endpoint": "http://127.0.0.1:11434"},
-    {"id": "openai", "name": "OpenAI API", "requires_key": True, "default_model": "gpt-4o-mini", "default_endpoint": "https://api.openai.com/v1"},
-    {"id": "anthropic", "name": "Anthropic API", "requires_key": True, "default_model": "claude-3-5-sonnet-latest", "default_endpoint": "https://api.anthropic.com/v1"},
-    {"id": "gemini", "name": "Google Gemini API", "requires_key": True, "default_model": "gemini-2.0-flash", "default_endpoint": "https://generativelanguage.googleapis.com/v1beta"},
-    {"id": "openai_compatible", "name": "OpenAI-Compatible Endpoint", "requires_key": False, "default_model": "custom", "default_endpoint": "http://127.0.0.1:8000/v1"},
+BUILTIN_PROVIDERS: list[dict[str, Any]] = [
+    {"id": "local_offline", "name": "Local Offline Advisor (0 API Key)", "kind": "local", "requires_key": False, "default_model": "local-rule-advisor", "default_endpoint": ""},
+    {"id": "ollama", "name": "Ollama (Local LLM)", "kind": "ollama", "requires_key": False, "default_model": "llama3.1", "default_endpoint": "http://127.0.0.1:11434"},
+    {"id": "lmstudio", "name": "LM Studio (Local OpenAI-Compatible)", "kind": "openai_compatible", "requires_key": False, "default_model": "local-model", "default_endpoint": "http://127.0.0.1:1234/v1"},
+    {"id": "openai", "name": "OpenAI API", "kind": "openai", "requires_key": True, "default_model": "gpt-4o-mini", "default_endpoint": "https://api.openai.com/v1"},
+    {"id": "anthropic", "name": "Anthropic Claude API", "kind": "anthropic", "requires_key": True, "default_model": "claude-3-5-sonnet-latest", "default_endpoint": "https://api.anthropic.com/v1"},
+    {"id": "gemini", "name": "Google Gemini API", "kind": "gemini", "requires_key": True, "default_model": "gemini-2.0-flash", "default_endpoint": "https://generativelanguage.googleapis.com/v1beta"},
+    {"id": "openrouter", "name": "OpenRouter (Multi-Model Gateway)", "kind": "openai_compatible", "requires_key": True, "default_model": "anthropic/claude-3.5-sonnet", "default_endpoint": "https://openrouter.ai/api/v1"},
+    {"id": "deepseek", "name": "DeepSeek API", "kind": "openai_compatible", "requires_key": True, "default_model": "deepseek-chat", "default_endpoint": "https://api.deepseek.com/v1"},
+    {"id": "groq", "name": "Groq Cloud (Fast Inference)", "kind": "openai_compatible", "requires_key": True, "default_model": "llama-3.3-70b-versatile", "default_endpoint": "https://api.groq.com/openai/v1"},
+    {"id": "xai", "name": "xAI (Grok API)", "kind": "openai_compatible", "requires_key": True, "default_model": "grok-2-latest", "default_endpoint": "https://api.x.ai/v1"},
+    {"id": "openai_compatible", "name": "Custom OpenAI-Compatible Endpoint", "kind": "openai_compatible", "requires_key": False, "default_model": "custom-model", "default_endpoint": "http://127.0.0.1:8000/v1"},
 ]
 
+SUPPORTED_PROVIDERS = BUILTIN_PROVIDERS
 
-def test_connectivity(cfg: ProviderConfig, secrets: SecretStore) -> dict[str, Any]:
-    if cfg.provider == "local_offline":
-        return {"ok": True, "provider": "local_offline", "detail": "Offline rule-based advisor always ready"}
-    if cfg.provider == "ollama":
-        url = (cfg.endpoint or "http://127.0.0.1:11434").rstrip("/") + "/api/tags"
+
+class CustomProviderStore:
+    """Thread-safe persistence for user-added AI model providers."""
+
+    _lock = threading.Lock()
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = Path(path) if path else (data_root() / "custom_providers.json")
+        self._items: dict[str, dict[str, Any]] = {}
+        if self.path.exists():
+            try:
+                self._items = json.loads(self.path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                self._items = {}
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self._items, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, self.path)
+
+    def list(self) -> list[dict[str, Any]]:
+        return list(self._items.values())
+
+    def upsert(self, pid: str, name: str, endpoint: str, default_model: str, kind: str = "openai_compatible", requires_key: bool = True) -> dict[str, Any]:
+        pid = pid.strip().lower().replace(" ", "_")
+        if not pid or any(p["id"] == pid for p in BUILTIN_PROVIDERS):
+            raise ValueError(f"Invalid or reserved provider id: {pid}")
+        if not endpoint.startswith(("http://", "https://")):
+            raise ValueError("Endpoint must start with http:// or https://")
+        rec = {
+            "id": pid,
+            "name": name.strip() or pid,
+            "kind": kind if kind in ("openai_compatible", "ollama", "anthropic", "gemini") else "openai_compatible",
+            "requires_key": bool(requires_key),
+            "default_model": default_model.strip() or "default",
+            "default_endpoint": endpoint.strip(),
+            "custom": True,
+        }
+        with self._lock:
+            self._items[pid] = rec
+            self._save()
+        return rec
+
+    def delete(self, pid: str) -> None:
+        with self._lock:
+            if pid not in self._items:
+                raise KeyError(f"Unknown custom provider: {pid}")
+            del self._items[pid]
+            self._save()
+
+
+def all_providers(custom_store: CustomProviderStore | None = None) -> list[dict[str, Any]]:
+    return list(BUILTIN_PROVIDERS) + (custom_store.list() if custom_store else [])
+
+
+def resolve_provider_meta(provider_id: str, custom_store: CustomProviderStore | None = None) -> dict[str, Any]:
+    for p in all_providers(custom_store):
+        if p["id"] == provider_id:
+            return p
+    return {"id": provider_id, "name": provider_id, "kind": "openai_compatible", "requires_key": False, "default_model": "custom", "default_endpoint": ""}
+
+
+def is_local_provider(provider_id: str, endpoint: str | None = None, custom_store: CustomProviderStore | None = None) -> bool:
+    if provider_id in ("local_offline", "ollama", "lmstudio"):
+        return True
+    ep = (endpoint or resolve_provider_meta(provider_id, custom_store).get("default_endpoint") or "").lower()
+    return ep.startswith(("http://127.0.0.1", "http://localhost"))
+
+
+def test_connectivity(cfg: ProviderConfig, secrets: SecretStore, custom_store: CustomProviderStore | None = None) -> dict[str, Any]:
+    meta = resolve_provider_meta(cfg.provider, custom_store)
+    kind = meta["kind"]
+    endpoint = (cfg.endpoint or meta.get("default_endpoint") or "").rstrip("/")
+    if kind == "local":
+        return {"ok": True, "provider": cfg.provider, "detail": "Offline rule-based advisor always ready"}
+    if kind == "ollama":
         try:
-            r = httpx.get(url, timeout=5.0)
-            return {"ok": r.status_code == 200, "provider": "ollama", "detail": f"HTTP {r.status_code}"}
+            r = httpx.get(f"{endpoint}/api/tags", timeout=5.0)
+            return {"ok": r.status_code == 200, "provider": cfg.provider, "detail": f"Ollama HTTP {r.status_code}"}
         except Exception as exc:
-            return {"ok": False, "provider": "ollama", "detail": str(exc)}
+            return {"ok": False, "provider": cfg.provider, "detail": str(exc)}
+    if is_local_provider(cfg.provider, endpoint, custom_store):
+        try:
+            r = httpx.get(f"{endpoint}/models", timeout=5.0)
+            return {"ok": r.status_code < 500, "provider": cfg.provider, "detail": f"Local endpoint HTTP {r.status_code}"}
+        except Exception as exc:
+            return {"ok": False, "provider": cfg.provider, "detail": str(exc)}
     key = secrets.get(cfg.provider)
-    if not key:
+    if meta.get("requires_key") and not key:
         return {"ok": False, "provider": cfg.provider, "detail": "API key not configured"}
-    return {"ok": True, "provider": cfg.provider, "detail": "API key configured (live call skipped to avoid cost)"}
+    return {"ok": True, "provider": cfg.provider, "detail": f"Configured for {endpoint} (no paid test tokens spent)"}
 
 
 def complete_text(
@@ -50,32 +141,35 @@ def complete_text(
     system_prompt: str,
     user_prompt: str,
     secrets: SecretStore,
+    custom_store: CustomProviderStore | None = None,
 ) -> dict[str, Any]:
     """Send prompt to configured provider. Never assumes ChatGPT/Claude subscription grants API access."""
-    if cfg.provider == "local_offline":
-        return {"provider": "local_offline", "model": cfg.model, "text": None, "usage": {"total_tokens": 0}}
+    meta = resolve_provider_meta(cfg.provider, custom_store)
+    kind = meta["kind"]
+    endpoint = (cfg.endpoint or meta.get("default_endpoint") or "").rstrip("/")
 
-    if cfg.provider == "ollama":
-        url = (cfg.endpoint or "http://127.0.0.1:11434").rstrip("/") + "/api/chat"
+    if kind == "local":
+        return {"provider": cfg.provider, "model": cfg.model, "text": None, "usage": {"total_tokens": 0}}
+
+    if kind == "ollama":
         r = httpx.post(
-            url,
+            f"{endpoint}/api/chat",
             json={"model": cfg.model, "stream": False,
                   "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]},
             timeout=cfg.timeout_s,
         )
         r.raise_for_status()
         j = r.json()
-        return {"provider": "ollama", "model": cfg.model, "text": j.get("message", {}).get("content", ""), "usage": {}}
+        return {"provider": cfg.provider, "model": cfg.model, "text": j.get("message", {}).get("content", ""), "usage": {}}
 
     key = secrets.get(cfg.provider)
-    if not key and cfg.provider in ("openai", "anthropic", "gemini"):
+    if meta.get("requires_key") and not key:
         raise RuntimeError(f"Missing API key for provider '{cfg.provider}'. Configure it in Settings or use 'local_offline'.")
 
-    if cfg.provider in ("openai", "openai_compatible"):
-        base = (cfg.endpoint or "https://api.openai.com/v1").rstrip("/")
+    if kind in ("openai", "openai_compatible"):
         headers = {"Authorization": f"Bearer {key}"} if key else {}
         r = httpx.post(
-            f"{base}/chat/completions",
+            f"{endpoint}/chat/completions",
             headers=headers,
             json={"model": cfg.model, "max_tokens": cfg.max_tokens,
                   "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}]},
@@ -86,10 +180,9 @@ def complete_text(
         return {"provider": cfg.provider, "model": cfg.model,
                 "text": j["choices"][0]["message"]["content"], "usage": j.get("usage", {})}
 
-    if cfg.provider == "anthropic":
-        base = (cfg.endpoint or "https://api.anthropic.com/v1").rstrip("/")
+    if kind == "anthropic":
         r = httpx.post(
-            f"{base}/messages",
+            f"{endpoint}/messages",
             headers={"x-api-key": key or "", "anthropic-version": "2023-06-01"},
             json={"model": cfg.model, "max_tokens": cfg.max_tokens, "system": system_prompt,
                   "messages": [{"role": "user", "content": user_prompt}]},
@@ -98,18 +191,17 @@ def complete_text(
         r.raise_for_status()
         j = r.json()
         txt = "".join(b.get("text", "") for b in j.get("content", []) if b.get("type") == "text")
-        return {"provider": "anthropic", "model": cfg.model, "text": txt, "usage": j.get("usage", {})}
+        return {"provider": cfg.provider, "model": cfg.model, "text": txt, "usage": j.get("usage", {})}
 
-    if cfg.provider == "gemini":
-        base = (cfg.endpoint or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
+    if kind == "gemini":
         r = httpx.post(
-            f"{base}/models/{cfg.model}:generateContent?key={key}",
+            f"{endpoint}/models/{cfg.model}:generateContent?key={key}",
             json={"contents": [{"parts": [{"text": f"{system_prompt}\n\n{user_prompt}"}]}]},
             timeout=cfg.timeout_s,
         )
         r.raise_for_status()
         j = r.json()
         txt = j["candidates"][0]["content"]["parts"][0]["text"]
-        return {"provider": "gemini", "model": cfg.model, "text": txt, "usage": j.get("usageMetadata", {})}
+        return {"provider": cfg.provider, "model": cfg.model, "text": txt, "usage": j.get("usageMetadata", {})}
 
-    raise ValueError(f"Unsupported provider: {cfg.provider}")
+    raise ValueError(f"Unsupported provider kind: {kind}")

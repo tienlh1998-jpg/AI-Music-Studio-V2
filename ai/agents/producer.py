@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ai.providers.base import ProviderConfig, complete_text
+from ai.providers.base import CustomProviderStore, ProviderConfig, complete_text, is_local_provider
 from ai.providers.secrets import SecretStore
 from ai.tools.registry import AIToolRegistry
 from backend.project_manager.manager import Project
@@ -33,6 +33,7 @@ def run_producer_agent(
     secrets: SecretStore | None = None,
     tools: AIToolRegistry | None = None,
     allow_cloud: bool = False,
+    custom_store: CustomProviderStore | None = None,
 ) -> dict[str, Any]:
     """Execute Observe -> Plan -> Execute -> Verify -> Report grounded in real project evidence."""
     mode = mode.lower()
@@ -42,7 +43,7 @@ def run_producer_agent(
     cfg = provider_cfg or ProviderConfig(provider="local_offline")
     sec = secrets or SecretStore()
 
-    if cfg.provider not in ("local_offline", "ollama") and not allow_cloud:
+    if not is_local_provider(cfg.provider, cfg.endpoint, custom_store) and not allow_cloud:
         raise PermissionError("Cloud LLM provider blocked because cloud opt-in is disabled.")
 
     # 1. OBSERVE
@@ -113,7 +114,7 @@ def run_producer_agent(
     if cfg.provider != "local_offline":
         sys_p = "You are AMS V2 AI Producer. Base advice strictly on the measured audio evidence provided. Never fabricate metrics."
         usr_p = f"Goal: {goal}\nEvidence:\n" + "\n".join(evidence_lines or ["No analyses yet."])
-        resp = complete_text(cfg, sys_p, usr_p, sec)
+        resp = complete_text(cfg, sys_p, usr_p, sec, custom_store=custom_store)
         llm_summary = resp.get("text")
         usage = resp.get("usage") or {}
 

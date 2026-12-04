@@ -28,6 +28,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "allow_cloud_upload_lyrics": False,
     "ai_monthly_budget_usd": 0.0,
     "agent_mode": "advisor",
+    "ai_provider": "local_offline",
+    "ai_model": "local-rule-advisor",
+    "ai_endpoint": "",
     "reaper_path": None,
 }
 

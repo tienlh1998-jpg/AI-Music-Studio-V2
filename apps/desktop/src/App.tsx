@@ -60,6 +60,14 @@ export function App() {
   const [agentMode, setAgentMode] = useState<"advisor" | "copilot" | "autopilot">("advisor");
   const [agentGoal, setAgentGoal] = useState("Phân tích & so sánh các phiên bản bài hát");
   const [agentOutput, setAgentOutput] = useState<any | null>(null);
+  const [aiProviders, setAiProviders] = useState<any[]>([]);
+  const [maskedKeys, setMaskedKeys] = useState<Record<string, string>>({});
+  const [selectedProvider, setSelectedProvider] = useState("local_offline");
+  const [selectedModel, setSelectedModel] = useState("local-rule-advisor");
+  const [selectedEndpoint, setSelectedEndpoint] = useState("");
+  const [apiKeyInput, setApiKeyInput] = useState("");
+  const [providerMsg, setProviderMsg] = useState<string | null>(null);
+  const [customProv, setCustomProv] = useState({ id: "", name: "", endpoint: "https://", default_model: "", kind: "openai_compatible", api_key: "" });
   const [viLyrics, setViLyrics] = useState("[Verse 1]\nChiều nay mưa rơi nhớ thương người");
   const [viReport, setViReport] = useState<any | null>(null);
   const [trimStart, setTrimStart] = useState(0);
@@ -106,13 +114,14 @@ export function App() {
 
   const refreshAll = async (client: ApiClient, curLang: string) => {
     try {
-      const [i18nRes, capsRes, setRes, projRes, engRes, jobRes] = await Promise.all([
+      const [i18nRes, capsRes, setRes, projRes, engRes, jobRes, provRes] = await Promise.all([
         client.get<{ strings: Record<string, string> }>(`/i18n/${curLang}`),
         client.get<Record<string, unknown>>("/system/capabilities"),
         client.get<Record<string, unknown>>("/settings"),
         client.get<any[]>("/projects"),
         client.get<any[]>("/engines"),
         client.get<any[]>("/jobs?limit=20"),
+        client.get<{ providers: any[]; configured_keys_masked: Record<string, string> }>("/ai/providers"),
       ]);
       setT(i18nRes.strings);
       setCaps(capsRes);
@@ -120,6 +129,11 @@ export function App() {
       setProjects(projRes);
       setEngines(engRes);
       setJobs(jobRes);
+      setAiProviders(provRes.providers || []);
+      setMaskedKeys(provRes.configured_keys_masked || {});
+      if (setRes.ai_provider) setSelectedProvider(String(setRes.ai_provider));
+      if (setRes.ai_model) setSelectedModel(String(setRes.ai_model));
+      if (setRes.ai_endpoint !== undefined) setSelectedEndpoint(String(setRes.ai_endpoint || ""));
       document.documentElement.classList.toggle("light", setRes.theme === "light");
       setError(null);
     } catch (e: any) {
@@ -301,8 +315,68 @@ export function App() {
     if (!api || !activeProject) return;
     try {
       setAgentOutput(await api.post<any>("/ai/agent/run", {
-        project_id: activeProject.id, goal: agentGoal, mode: agentMode, version_id: activeVersion?.id,
+        project_id: activeProject.id,
+        goal: agentGoal,
+        mode: agentMode,
+        version_id: activeVersion?.id,
+        provider: selectedProvider,
+        model: selectedModel,
+        endpoint: selectedEndpoint || undefined,
       }));
+      setError(null);
+    } catch (e: any) { setError(e.message); }
+  };
+
+  const handleSelectProvider = (pid: string) => {
+    setSelectedProvider(pid);
+    const meta = aiProviders.find((p) => p.id === pid);
+    if (meta) {
+      setSelectedModel(meta.default_model || "");
+      setSelectedEndpoint(meta.default_endpoint || "");
+    }
+  };
+
+  const handleSaveProviderConfig = async () => {
+    if (!api) return;
+    try {
+      if (apiKeyInput.trim()) {
+        const res = await api.post<any>("/ai/providers/key", { provider: selectedProvider, api_key: apiKeyInput.trim() });
+        setMaskedKeys(res.configured_keys_masked || {});
+        setApiKeyInput("");
+      }
+      await handleSaveSetting({ ai_provider: selectedProvider, ai_model: selectedModel, ai_endpoint: selectedEndpoint });
+      setProviderMsg(`Saved provider '${selectedProvider}' (${selectedModel})`);
+    } catch (e: any) { setError(e.message); }
+  };
+
+  const handleTestProvider = async () => {
+    if (!api) return;
+    try {
+      const res = await api.post<any>("/ai/providers/test", {
+        provider: selectedProvider, model: selectedModel, endpoint: selectedEndpoint || undefined,
+      });
+      setProviderMsg(`${res.ok ? "OK" : "FAILED"}: ${res.detail}`);
+    } catch (e: any) { setError(e.message); }
+  };
+
+  const handleAddCustomProvider = async () => {
+    if (!api || !customProv.id.trim() || !customProv.endpoint.trim()) return;
+    try {
+      const res = await api.post<any>("/ai/providers/custom", customProv);
+      setAiProviders(res.providers || []);
+      setMaskedKeys(res.configured_keys_masked || {});
+      handleSelectProvider(res.provider.id);
+      setCustomProv({ id: "", name: "", endpoint: "https://", default_model: "", kind: "openai_compatible", api_key: "" });
+      setProviderMsg(`Added custom provider '${res.provider.name}'`);
+    } catch (e: any) { setError(e.message); }
+  };
+
+  const handleDeleteCustomProvider = async (pid: string) => {
+    if (!api) return;
+    try {
+      const res = await api.del<any>(`/ai/providers/custom/${pid}`);
+      setAiProviders(res.providers || []);
+      if (selectedProvider === pid) handleSelectProvider("local_offline");
     } catch (e: any) { setError(e.message); }
   };
 
@@ -1015,31 +1089,110 @@ export function App() {
           )}
 
           {nav === "settings" && settings && (
-            <div className="card">
-              <h3 style={{ marginTop: 0 }}>{tr("nav.settings")}</h3>
-              <div className="grid-2">
-                <label>Language<br />
-                  <select value={String(settings.language)} onChange={(e) => handleSaveSetting({ language: e.target.value })}>
-                    <option value="vi">Tiếng Việt</option>
-                    <option value="en">English</option>
-                  </select>
-                </label>
-                <label>Theme<br />
-                  <select value={String(settings.theme)} onChange={(e) => handleSaveSetting({ theme: e.target.value })}>
-                    <option value="dark">Dark (Workstation)</option>
-                    <option value="light">Light</option>
-                  </select>
-                </label>
-                <label>
-                  <input type="checkbox" checked={!!settings.allow_cloud_upload_audio}
-                    onChange={(e) => handleSaveSetting({ allow_cloud_upload_audio: e.target.checked })} /> Allow Cloud Audio Upload (Default: Off)
-                </label>
-                <label>
-                  <input type="checkbox" checked={!!settings.allow_cloud_upload_lyrics}
-                    onChange={(e) => handleSaveSetting({ allow_cloud_upload_lyrics: e.target.checked })} /> Allow Cloud Lyrics Upload (Default: Off)
-                </label>
+            <>
+              <div className="card">
+                <h3 style={{ marginTop: 0 }}>{tr("nav.settings")}</h3>
+                <div className="grid-2">
+                  <label>Language<br />
+                    <select value={String(settings.language)} onChange={(e) => handleSaveSetting({ language: e.target.value })}>
+                      <option value="vi">Tiếng Việt</option>
+                      <option value="en">English</option>
+                    </select>
+                  </label>
+                  <label>Theme<br />
+                    <select value={String(settings.theme)} onChange={(e) => handleSaveSetting({ theme: e.target.value })}>
+                      <option value="dark">Dark (Workstation)</option>
+                      <option value="light">Light</option>
+                    </select>
+                  </label>
+                  <label>
+                    <input type="checkbox" checked={!!settings.allow_cloud_upload_audio}
+                      onChange={(e) => handleSaveSetting({ allow_cloud_upload_audio: e.target.checked })} /> Allow Cloud Audio Upload (Default: Off)
+                  </label>
+                  <label>
+                    <input type="checkbox" checked={!!settings.allow_cloud_upload_lyrics}
+                      onChange={(e) => handleSaveSetting({ allow_cloud_upload_lyrics: e.target.checked })} /> Allow Cloud AI / Lyrics (Bật để dùng Cloud LLM)
+                  </label>
+                </div>
               </div>
-            </div>
+
+              <div className="card">
+                <h3 style={{ marginTop: 0 }}>
+                  {lang === "vi" ? "Nhà cung cấp Model AI (AI Providers)" : "AI Model Providers"}
+                </h3>
+                {providerMsg && <div style={{ color: "var(--ok)", marginBottom: 8 }}>{providerMsg}</div>}
+                <div className="grid-2" style={{ marginBottom: 10 }}>
+                  <label>Provider<br />
+                    <select value={selectedProvider} onChange={(e) => handleSelectProvider(e.target.value)} style={{ width: "100%" }}>
+                      {aiProviders.map((p) => (
+                        <option key={p.id} value={p.id}>{p.name} {maskedKeys[p.id] ? "✓" : ""}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>Model ID<br />
+                    <input value={selectedModel} onChange={(e) => setSelectedModel(e.target.value)} style={{ width: "100%" }} placeholder="e.g. gpt-4o-mini, gemini-2.0-flash, deepseek-chat" />
+                  </label>
+                  <label>Base Endpoint URL<br />
+                    <input value={selectedEndpoint} onChange={(e) => setSelectedEndpoint(e.target.value)} style={{ width: "100%" }} placeholder="https://api.openai.com/v1" />
+                  </label>
+                  <label>API Key {maskedKeys[selectedProvider] ? <span className="badge ok">Saved: {maskedKeys[selectedProvider]}</span> : ""}<br />
+                    <input type="password" value={apiKeyInput} onChange={(e) => setApiKeyInput(e.target.value)} style={{ width: "100%" }} placeholder="Nhập API key mới (lưu riêng trong secrets.json)" />
+                  </label>
+                </div>
+                <div className="row">
+                  <button className="btn primary" onClick={handleSaveProviderConfig}>
+                    {lang === "vi" ? "Lưu cấu hình AI" : "Save AI Config"}
+                  </button>
+                  <button className="btn" onClick={handleTestProvider}>
+                    {lang === "vi" ? "Kiểm tra kết nối" : "Test Connection"}
+                  </button>
+                </div>
+              </div>
+
+              <div className="card">
+                <h4 style={{ marginTop: 0 }}>
+                  {lang === "vi" ? "+ Thêm nhà cung cấp AI tùy chỉnh (OpenAI-compatible / Ollama / Anthropic / Gemini)" : "+ Add Custom AI Provider"}
+                </h4>
+                <div className="grid-2" style={{ marginBottom: 10 }}>
+                  <label>ID (ví dụ: together, siliconflow, vllm)<br />
+                    <input value={customProv.id} onChange={(e) => setCustomProv({ ...customProv, id: e.target.value })} style={{ width: "100%" }} placeholder="together" />
+                  </label>
+                  <label>Tên hiển thị<br />
+                    <input value={customProv.name} onChange={(e) => setCustomProv({ ...customProv, name: e.target.value })} style={{ width: "100%" }} placeholder="Together AI" />
+                  </label>
+                  <label>API Format<br />
+                    <select value={customProv.kind} onChange={(e) => setCustomProv({ ...customProv, kind: e.target.value })} style={{ width: "100%" }}>
+                      <option value="openai_compatible">OpenAI-Compatible (/chat/completions)</option>
+                      <option value="ollama">Ollama (/api/chat)</option>
+                      <option value="anthropic">Anthropic (/messages)</option>
+                      <option value="gemini">Google Gemini</option>
+                    </select>
+                  </label>
+                  <label>Base URL<br />
+                    <input value={customProv.endpoint} onChange={(e) => setCustomProv({ ...customProv, endpoint: e.target.value })} style={{ width: "100%" }} placeholder="https://api.together.xyz/v1" />
+                  </label>
+                  <label>Default Model<br />
+                    <input value={customProv.default_model} onChange={(e) => setCustomProv({ ...customProv, default_model: e.target.value })} style={{ width: "100%" }} placeholder="meta-llama/Llama-3.3-70B-Instruct-Turbo" />
+                  </label>
+                  <label>API Key (tùy chọn)<br />
+                    <input type="password" value={customProv.api_key} onChange={(e) => setCustomProv({ ...customProv, api_key: e.target.value })} style={{ width: "100%" }} />
+                  </label>
+                </div>
+                <button className="btn primary" onClick={handleAddCustomProvider}>
+                  {lang === "vi" ? "Thêm nhà cung cấp" : "Add Provider"}
+                </button>
+                {aiProviders.filter((p) => p.custom).length > 0 && (
+                  <div style={{ marginTop: 12 }}>
+                    {aiProviders.filter((p) => p.custom).map((cp) => (
+                      <div key={cp.id} className="row" style={{ justifyContent: "space-between", padding: "5px 0", borderTop: "1px solid var(--border)" }}>
+                        <span><strong>{cp.name}</strong> <span className="muted">({cp.id} — {cp.default_endpoint})</span></span>
+                        <button className="btn" onClick={() => handleDeleteCustomProvider(cp.id)}>Remove</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
           )}
 
           {!IMPLEMENTED.has(nav) && (
@@ -1056,7 +1209,18 @@ export function App() {
 
         {/* RIGHT SIDEBAR: AI PRODUCER AGENT */}
         <aside className="rightbar">
-          <h4 style={{ marginTop: 0 }}>{tr("agent.title")} <span className="badge ok">Local</span></h4>
+          <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+            <h4 style={{ margin: 0 }}>{tr("agent.title")}</h4>
+            <button className="btn" style={{ padding: "2px 7px", fontSize: 11 }} onClick={() => setNav("settings")}>
+              + Model
+            </button>
+          </div>
+          <select value={selectedProvider} onChange={(e) => handleSelectProvider(e.target.value)} style={{ width: "100%", marginBottom: 6 }}>
+            {aiProviders.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+          <input value={selectedModel} onChange={(e) => setSelectedModel(e.target.value)} style={{ width: "100%", marginBottom: 6 }} placeholder="Model ID" />
           <div className="row" style={{ marginBottom: 6 }}>
             <select value={agentMode} onChange={(e) => setAgentMode(e.target.value as any)} style={{ flex: 1 }}>
               <option value="advisor">ADVISOR</option>
