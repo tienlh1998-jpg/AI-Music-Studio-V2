@@ -618,6 +618,8 @@ def create_app(
             )
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
 
     @app.get("/projects/{project_id}/chat", dependencies=[Depends(require_auth)])
     def get_project_chat(project_id: str) -> list[dict[str, Any]]:
@@ -641,6 +643,8 @@ def create_app(
             )
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc))
 
     @app.delete("/projects/{project_id}/chat", dependencies=[Depends(require_auth)])
     def clear_project_chat(project_id: str) -> dict[str, Any]:

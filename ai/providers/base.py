@@ -170,14 +170,16 @@ def complete_chat(
 
     if kind in ("openai", "openai_compatible"):
         headers = {"Authorization": f"Bearer {key}"} if key else {}
-        r = httpx.post(
-            f"{endpoint}/chat/completions",
-            headers=headers,
-            json={"model": cfg.model, "max_tokens": cfg.max_tokens,
-                  "messages": [{"role": "system", "content": system_prompt}, *clean_msgs]},
-            timeout=cfg.timeout_s,
-        )
-        r.raise_for_status()
+        payload: dict[str, Any] = {
+            "model": cfg.model,
+            "messages": [{"role": "system", "content": system_prompt}, *clean_msgs],
+        }
+        # Newer OpenAI reasoning/GPT-5 models reject 'max_tokens' with HTTP 400
+        if not cfg.model.lower().startswith(("gpt-5", "o1", "o3", "o4")):
+            payload["max_tokens"] = cfg.max_tokens
+        r = httpx.post(f"{endpoint}/chat/completions", headers=headers, json=payload, timeout=cfg.timeout_s)
+        if r.status_code >= 400:
+            raise RuntimeError(f"Provider '{cfg.provider}' HTTP {r.status_code}: {r.text[:300]}")
         j = r.json()
         return {"provider": cfg.provider, "model": cfg.model,
                 "text": j["choices"][0]["message"]["content"], "usage": j.get("usage", {})}
@@ -189,7 +191,8 @@ def complete_chat(
             json={"model": cfg.model, "max_tokens": cfg.max_tokens, "system": system_prompt, "messages": clean_msgs},
             timeout=cfg.timeout_s,
         )
-        r.raise_for_status()
+        if r.status_code >= 400:
+            raise RuntimeError(f"Provider '{cfg.provider}' HTTP {r.status_code}: {r.text[:300]}")
         j = r.json()
         txt = "".join(b.get("text", "") for b in j.get("content", []) if b.get("type") == "text")
         return {"provider": cfg.provider, "model": cfg.model, "text": txt, "usage": j.get("usage", {})}
@@ -204,7 +207,8 @@ def complete_chat(
             json={"system_instruction": {"parts": [{"text": system_prompt}]}, "contents": contents},
             timeout=cfg.timeout_s,
         )
-        r.raise_for_status()
+        if r.status_code >= 400:
+            raise RuntimeError(f"Provider '{cfg.provider}' HTTP {r.status_code}: {r.text[:300]}")
         j = r.json()
         txt = j["candidates"][0]["content"]["parts"][0]["text"]
         return {"provider": cfg.provider, "model": cfg.model, "text": txt, "usage": j.get("usageMetadata", {})}
