@@ -163,6 +163,18 @@ class MasterRenderReq(BaseModel):
     export_format: str = "wav"
 
 
+class SurgicalRepairReq(BaseModel):
+    source_version_id: str
+    vocal_fixes: list[dict[str, Any]] = []
+    bass_clash_regions: list[dict[str, Any]] = []
+    bass_attenuation_db: float = -6.0
+    stem_gains_db: dict[str, float] = {"vocals": 0.5, "drums": 0.0, "bass": -0.5, "other": 0.0}
+    polish_vocals: bool = True
+    master_preset: str = "streaming_balanced_-14"
+    label: str = "repaired_master"
+    export_format: str = "wav"
+
+
 class ReaperExportReq(BaseModel):
     version_ids: list[str] | None = None
     include_theory_markers: bool = True
@@ -689,6 +701,51 @@ def create_app(
         report = render_dsp_chain(p.path(v["relative_path"]), dst, steps)
         new_v = p.add_derived_version(version_id, dst, processing=steps, label=req.label)
         return {"version": new_v, "dsp_report": report}
+
+    @app.post("/projects/{project_id}/repair-and-remix", status_code=201, dependencies=[Depends(require_auth)])
+    def repair_and_remix(project_id: str, req: SurgicalRepairReq) -> dict[str, Any]:
+        from backend.core.utils import new_id
+        from engines.dsp.repair import attenuate_clash_regions, remix_stems_and_master, repair_vocal_pitch_segments
+
+        p = pm.get(project_id)
+        p.get_version(req.source_version_id)
+        # Collect latest stems derived from source_version_id
+        stems: dict[str, Path] = {}
+        for v in p.list_versions():
+            if v.get("parent_version_id") == req.source_version_id and str(v.get("label", "")).startswith("stem:"):
+                sname = v["label"].split(":", 1)[1]
+                stems[sname] = p.path(v["relative_path"])
+        if not stems:
+            raise HTTPException(status_code=400, detail="No separated stems found for source_version_id. Run Stem Separation first.")
+
+        vocal_rep = None
+        if req.vocal_fixes and "vocals" in stems:
+            v_dst = p.derived_path(f"{new_id('vfix_')}.wav")
+            vocal_rep = repair_vocal_pitch_segments(stems["vocals"], v_dst, req.vocal_fixes)
+            p.add_derived_version(req.source_version_id, v_dst, processing=[{"op": "vocal_pitch_repair", "fixes": req.vocal_fixes}], label="stem:vocals_repaired")
+            stems["vocals"] = v_dst
+
+        bass_rep = None
+        if req.bass_clash_regions and "bass" in stems:
+            b_dst = p.derived_path(f"{new_id('bfix_')}.wav")
+            bass_rep = attenuate_clash_regions(stems["bass"], b_dst, req.bass_clash_regions, attenuation_db=req.bass_attenuation_db)
+            p.add_derived_version(req.source_version_id, b_dst, processing=[{"op": "bass_clash_attenuate", "regions": req.bass_clash_regions}], label="stem:bass_repaired")
+            stems["bass"] = b_dst
+
+        ext = req.export_format.lower().lstrip(".")
+        if ext not in ("wav", "flac", "mp3"):
+            raise HTTPException(status_code=400, detail=f"Unsupported export format: {ext}")
+        out_p = p.derived_path(f"{new_id('rmx_')}.{ext}")
+        rmx_rep = remix_stems_and_master(
+            stems, out_p, stem_gains_db=req.stem_gains_db,
+            polish_vocals=req.polish_vocals, master_preset=req.master_preset,
+        )
+        final_v = p.add_derived_version(
+            req.source_version_id, out_p,
+            processing=[{"op": "surgical_repair_and_remix", "preset": req.master_preset}],
+            label=req.label,
+        )
+        return {"version": final_v, "vocal_repair": vocal_rep, "bass_repair": bass_rep, "remix_report": rmx_rep}
 
     # ------------------------------------------------------------------ Phase 9: AI Composer & Experimental Music Lab
     @app.post("/projects/{project_id}/compose", status_code=201, dependencies=[Depends(require_auth)])
