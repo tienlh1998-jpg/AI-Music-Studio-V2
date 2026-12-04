@@ -75,7 +75,7 @@ class CustomProviderStore:
         rec = {
             "id": pid,
             "name": name.strip() or pid,
-            "kind": kind if kind in ("openai_compatible", "ollama", "anthropic", "gemini") else "openai_compatible",
+            "kind": kind if kind in ("openai_compatible", "openai_responses", "ollama", "anthropic", "gemini") else "openai_compatible",
             "requires_key": bool(requires_key),
             "default_model": default_model.strip() or "default",
             "default_endpoint": endpoint.strip(),
@@ -136,6 +136,44 @@ def test_connectivity(cfg: ProviderConfig, secrets: SecretStore, custom_store: C
     return {"ok": True, "provider": cfg.provider, "detail": f"Configured for {endpoint} (no paid test tokens spent)"}
 
 
+def _extract_responses_text(j: dict[str, Any]) -> str:
+    if isinstance(j.get("output_text"), str) and j["output_text"]:
+        return j["output_text"]
+    parts: list[str] = []
+    for item in j.get("output") or []:
+        if isinstance(item, dict):
+            if isinstance(item.get("text"), str):
+                parts.append(item["text"])
+            for c in item.get("content") or []:
+                if isinstance(c, dict) and isinstance(c.get("text"), str):
+                    parts.append(c["text"])
+    return "\n".join(p for p in parts if p).strip()
+
+
+def _call_openai_responses(
+    endpoint: str,
+    headers: dict[str, str],
+    cfg: ProviderConfig,
+    system_prompt: str,
+    clean_msgs: list[dict[str, str]],
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "model": cfg.model,
+        "instructions": system_prompt,
+        "input": clean_msgs,
+    }
+    r = httpx.post(f"{endpoint}/responses", headers=headers, json=payload, timeout=cfg.timeout_s)
+    if r.status_code >= 400:
+        raise RuntimeError(f"Provider '{cfg.provider}' Responses API HTTP {r.status_code}: {r.text[:300]}")
+    j = r.json()
+    return {
+        "provider": cfg.provider,
+        "model": cfg.model,
+        "text": _extract_responses_text(j),
+        "usage": j.get("usage", {}),
+    }
+
+
 def complete_chat(
     cfg: ProviderConfig,
     system_prompt: str,
@@ -143,7 +181,7 @@ def complete_chat(
     secrets: SecretStore,
     custom_store: CustomProviderStore | None = None,
 ) -> dict[str, Any]:
-    """Multi-turn chat completion across Ollama, OpenAI-compatible, Anthropic, and Gemini."""
+    """Multi-turn chat completion across Ollama, OpenAI-compatible, OpenAI Responses API, Anthropic, and Gemini."""
     meta = resolve_provider_meta(cfg.provider, custom_store)
     kind = meta["kind"]
     endpoint = (cfg.endpoint or meta.get("default_endpoint") or "").rstrip("/")
@@ -168,6 +206,10 @@ def complete_chat(
     if meta.get("requires_key") and not key:
         raise RuntimeError(f"Missing API key for provider '{cfg.provider}'. Configure it in Settings or use 'local_offline'.")
 
+    if kind == "openai_responses":
+        headers = {"Authorization": f"Bearer {key}"} if key else {}
+        return _call_openai_responses(endpoint, headers, cfg, system_prompt, clean_msgs)
+
     if kind in ("openai", "openai_compatible"):
         headers = {"Authorization": f"Bearer {key}"} if key else {}
         payload: dict[str, Any] = {
@@ -176,6 +218,9 @@ def complete_chat(
         }
         r = httpx.post(f"{endpoint}/chat/completions", headers=headers, json=payload, timeout=cfg.timeout_s)
         if r.status_code >= 400:
+            # Auto-fallback to /v1/responses when gateway disables /v1/chat/completions (e.g. xingchiapi.com)
+            if "responses" in r.text.lower() or "chat_completions_disabled" in r.text.lower():
+                return _call_openai_responses(endpoint, headers, cfg, system_prompt, clean_msgs)
             raise RuntimeError(f"Provider '{cfg.provider}' HTTP {r.status_code}: {r.text[:300]}")
         j = r.json()
         return {"provider": cfg.provider, "model": cfg.model,
