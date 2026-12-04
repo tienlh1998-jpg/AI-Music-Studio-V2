@@ -52,6 +52,7 @@ export function App() {
   const [theoryAudit, setTheoryAudit] = useState<any | null>(null);
   const [theoryGenre, setTheoryGenre] = useState("pop");
   const [vocalAudit, setVocalAudit] = useState<any | null>(null);
+  const [stemReport, setStemReport] = useState<any | null>(null);
   const [comparison, setComparison] = useState<any | null>(null);
   const [sunoGenre, setSunoGenre] = useState("vpop_ballad");
   const [sunoVocal, setSunoVocal] = useState("female_warm");
@@ -145,6 +146,26 @@ export function App() {
     if (api && backendOk) refreshAll(api, lang);
   }, [api, backendOk, lang]);
 
+  // Global live job poller: keeps progress bar, Recent Jobs & project stems/analyses synced automatically
+  useEffect(() => {
+    if (!api || !backendOk) return;
+    const hasActive = jobs.some((j) => j.status === "queued" || j.status === "running");
+    if (!hasActive) return;
+    const timer = setInterval(async () => {
+      try {
+        const latest = await api.get<any[]>("/jobs?limit=20");
+        const stillActive = latest.some((j) => j.status === "queued" || j.status === "running");
+        setJobs(latest);
+        if (!stillActive && activeProject) {
+          await openProject(activeProject.id);
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [api, backendOk, jobs, activeProject]);
+
   useEffect(() => {
     if (!api || !activeProject || !activeVersion) {
       setWaveform(null);
@@ -186,6 +207,7 @@ export function App() {
       setLatestAnalysis(an.find((a) => a.analysis_type === "music_intelligence") || null);
       setTheoryAudit(an.find((a) => a.analysis_type === "music_theory") || null);
       setVocalAudit(an.find((a) => a.analysis_type === "vocal") || null);
+      setStemReport(an.find((a) => a.analysis_type === "stem_separation") || null);
       setError(null);
     } catch (e: any) {
       setError(e.message);
@@ -290,8 +312,19 @@ export function App() {
   const handleSeparateStems = async () => {
     if (!api || !activeProject || !activeVersion) return;
     try {
-      const job = await api.post<any>(`/projects/${activeProject.id}/separate`, { audio_version_id: activeVersion.id, model: "htdemucs" });
-      setJobs((prev) => [job, ...prev]);
+      const job = await api.post<any>(`/projects/${activeProject.id}/separate`, {
+        audio_version_id: activeVersion.id,
+        model: "htdemucs",
+      });
+      setJobs((prev) => [job, ...prev.filter((j) => j.id !== job.id)]);
+    } catch (e: any) { setError(e.message); }
+  };
+
+  const handleCancelJob = async (jobId: string) => {
+    if (!api) return;
+    try {
+      const updated = await api.post<any>(`/jobs/${jobId}/cancel`);
+      setJobs((prev) => [updated, ...prev.filter((j) => j.id !== updated.id)]);
     } catch (e: any) { setError(e.message); }
   };
 
@@ -839,19 +872,53 @@ export function App() {
             <div className="card">
               <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
                 <h3 style={{ margin: 0 }}>{tr("nav.stem_studio")}</h3>
-                <button className="btn primary" disabled={!activeProject || !activeVersion || !!activeJob} onClick={handleSeparateStems}>
-                  {lang === "vi" ? "Tách 4 Stems (Demucs CPU)" : "Separate 4 Stems (Demucs CPU)"}
-                </button>
+                <div className="row">
+                  {activeJob?.kind === "separation.demucs" && (
+                    <button className="btn" onClick={() => handleCancelJob(activeJob.id)}>
+                      {lang === "vi" ? "Hủy tách stem" : "Cancel"}
+                    </button>
+                  )}
+                  <button className="btn primary" disabled={!activeProject || !activeVersion || !!activeJob} onClick={handleSeparateStems}>
+                    {lang === "vi" ? "Tách 4 Stems (Demucs CPU)" : "Separate 4 Stems (Demucs CPU)"}
+                  </button>
+                </div>
               </div>
               <p className="muted">
-                Runs in isolated <code>envs/separation</code> worker with reconstruction SNR &amp; bleed audit. Note: Demucs weights carry research/unclear commercial clearance.
+                Runs in isolated <code>envs/separation</code> worker with reconstruction SNR &amp; bleed audit. Note: Demucs on CPU takes ~3–6 min for a full 5-minute song.
               </p>
-              {(activeProject?.versions || []).filter((v: any) => v.asset_kind === "stem").map((st: any) => (
-                <div key={st.id} className="row" style={{ padding: "6px 0", borderBottom: "1px solid var(--border)", justifyContent: "space-between" }}>
-                  <span><strong>{st.asset_name}</strong> <span className="muted">({st.label})</span></span>
-                  <button className="btn" onClick={() => { setActiveVersion(st); seekAndPlay(0, true); }}>Solo Play</button>
+              {activeJob?.kind === "separation.demucs" && (
+                <div className="card" style={{ borderColor: "var(--accent)" }}>
+                  <div className="progress-bar"><div style={{ width: `${Math.round((activeJob.progress || 0) * 100)}%` }} /></div>
+                  <div className="muted">{activeJob.message} ({Math.round((activeJob.progress || 0) * 100)}%)</div>
                 </div>
-              ))}
+              )}
+              {stemReport?.data?.quality && (
+                <div className="card">
+                  <div className="row">
+                    <strong>Stem Quality Audit</strong>
+                    <span className="badge ok">Reconstruction SNR: {stemReport.data.quality.reconstruction_snr_db} dB</span>
+                    <span className="badge">RMSE: {stemReport.data.quality.reconstruction_rmse}</span>
+                    <span className="badge">Runtime: {stemReport.duration_s}s</span>
+                  </div>
+                </div>
+              )}
+              {(activeProject?.versions || []).filter((v: any) => v.asset_kind === "stem").length === 0 ? (
+                <p className="muted">{lang === "vi" ? "Chưa có stem nào được tách cho dự án này." : "No separated stems yet."}</p>
+              ) : (
+                (activeProject?.versions || []).filter((v: any) => v.asset_kind === "stem").map((st: any) => (
+                  <div key={st.id} className="row" style={{ padding: "8px 0", borderBottom: "1px solid var(--border)", justifyContent: "space-between" }}>
+                    <span><strong>{st.asset_name}</strong> <span className="muted">({st.label} — {Number(st.duration_s || 0).toFixed(1)}s)</span></span>
+                    <div className="row">
+                      <button className="btn primary" onClick={() => { setActiveVersion(st); seekAndPlay(0, true); }}>Solo Play</button>
+                      {st.label === "stem:vocals" && (
+                        <button className="btn" onClick={() => { setActiveVersion(st); setNav("vocal_doctor"); }}>
+                          {lang === "vi" ? "Mở Bác sĩ Vocal" : "Open Vocal Doctor"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           )}
 
