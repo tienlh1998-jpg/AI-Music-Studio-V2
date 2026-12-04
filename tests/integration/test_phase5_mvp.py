@@ -41,10 +41,10 @@ def test_mvp_multi_version_compare_suno_and_ai_producer(tmp_path: Path) -> None:
             json={"file_path": str(FIXTURES / "prog_bass_conflict.wav"), "kind": "suno_version", "name": "Take B (Bass Clash)"},
         ).json()
 
-        # 2. Run Theory Audit on both (automatically runs Music Intelligence prerequisite)
+        # 2. Run Theory Audit on both (sequentially to avoid concurrent Numba cold-start contention)
         j1 = client.post(f"/projects/{pid}/theory-audit", headers=h, json={"audio_version_id": v_clean["id"]}).json()
-        j2 = client.post(f"/projects/{pid}/theory-audit", headers=h, json={"audio_version_id": v_clash["id"]}).json()
         assert _wait_job(client, h, j1["id"])["status"] == "succeeded"
+        j2 = client.post(f"/projects/{pid}/theory-audit", headers=h, json={"audio_version_id": v_clash["id"]}).json()
         assert _wait_job(client, h, j2["id"])["status"] == "succeeded"
 
         # 3. Suno lyrics, prompt builder & version linking
