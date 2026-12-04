@@ -186,6 +186,16 @@ export function App() {
     if (autoPlay) audioRef.current.play().catch(() => {});
   };
 
+  const playVersionNow = (v: any) => {
+    setActiveVersion(v);
+    setTimeout(() => {
+      if (audioRef.current) {
+        audioRef.current.currentTime = 0;
+        audioRef.current.play().catch(() => {});
+      }
+    }, 120);
+  };
+
   const handleExportMidi = async () => {
     if (!api || !activeProject || !activeVersion) return;
     try {
@@ -655,18 +665,32 @@ export function App() {
                 <table style={{ marginTop: 12 }}>
                   <thead><tr><th>Asset</th><th>SR / Ch</th><th>Duration</th><th>Status</th><th>Action</th></tr></thead>
                   <tbody>
-                    {(activeProject.versions || []).map((v: any) => (
-                      <tr key={v.id}>
-                        <td><strong>{v.asset_name}</strong> <span className="muted">({v.label})</span></td>
-                        <td>{v.sample_rate} Hz / {v.channels}ch</td>
-                        <td>{Number(v.duration_s || 0).toFixed(2)}s</td>
-                        <td>{v.read_only ? <span className="badge ok">Read-only Original</span> : <span className="badge">Derived</span>}</td>
-                        <td className="row">
-                          <button className="btn" onClick={() => setActiveVersion(v)}>Load</button>
-                          <button className="btn primary" onClick={() => { setActiveVersion(v); setNav("music_intelligence"); }}>Analyze</button>
-                        </td>
-                      </tr>
-                    ))}
+                    {(activeProject.versions || []).map((v: any) => {
+                      const isCurrent = activeVersion?.id === v.id;
+                      const dlHref = api ? api.audioUrl(activeProject.id, v.id) : "#";
+                      return (
+                        <tr key={v.id} style={isCurrent ? { background: "var(--accent-dim)" } : undefined}>
+                          <td>
+                            <strong>{v.asset_name}</strong> <span className="muted">({v.label})</span>{" "}
+                            {isCurrent && <span className="badge ok">{playing ? (lang === "vi" ? "Đang phát" : "Playing") : (lang === "vi" ? "Đang chọn" : "Loaded")}</span>}
+                          </td>
+                          <td>{v.sample_rate} Hz / {v.channels}ch</td>
+                          <td>{Number(v.duration_s || 0).toFixed(2)}s</td>
+                          <td>{v.read_only ? <span className="badge ok">Read-only Original</span> : <span className="badge">Derived</span>}</td>
+                          <td className="row">
+                            <button className="btn primary" onClick={() => playVersionNow(v)}>
+                              {lang === "vi" ? "▶ Nghe thử" : "▶ Play"}
+                            </button>
+                            <button className="btn" onClick={() => { setActiveVersion(v); setNav("music_intelligence"); }}>
+                              Analyze
+                            </button>
+                            <a className="btn" href={dlHref} download={`${v.label || v.id}.${v.codec === "MP3" ? "mp3" : "wav"}`} style={{ textDecoration: "none" }}>
+                              {lang === "vi" ? "⬇ Tải về" : "⬇ Download"}
+                            </a>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               )}
@@ -1419,6 +1443,11 @@ export function App() {
         <button className={`btn ${loop ? "primary" : ""}`} disabled={!audioSrc} onClick={() => setLoop(!loop)}>
           Loop
         </button>
+        {activeVersion && (
+          <span className="badge ok" style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={`${activeVersion.asset_name} (${activeVersion.label})`}>
+            {activeVersion.label || activeVersion.asset_name}
+          </span>
+        )}
         <span className="muted" style={{ minWidth: 90 }}>
           {curTime.toFixed(1)}s / {duration.toFixed(1)}s
         </span>
