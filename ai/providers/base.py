@@ -174,9 +174,6 @@ def complete_chat(
             "model": cfg.model,
             "messages": [{"role": "system", "content": system_prompt}, *clean_msgs],
         }
-        # Newer OpenAI reasoning/GPT-5 models reject 'max_tokens' with HTTP 400
-        if not cfg.model.lower().startswith(("gpt-5", "o1", "o3", "o4")):
-            payload["max_tokens"] = cfg.max_tokens
         r = httpx.post(f"{endpoint}/chat/completions", headers=headers, json=payload, timeout=cfg.timeout_s)
         if r.status_code >= 400:
             raise RuntimeError(f"Provider '{cfg.provider}' HTTP {r.status_code}: {r.text[:300]}")
