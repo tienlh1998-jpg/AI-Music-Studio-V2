@@ -162,3 +162,67 @@ def run_demucs_separation(
         "quality": quality,
         "license_warning": "Demucs pretrained weights have unclear commercial clearance (MusDB research data).",
     }
+
+
+def run_roformer_vocal_separation(
+    input_path: Path,
+    out_dir: Path,
+    model: str = "model_mel_band_roformer_ep_3005_sdr_11.4360.ckpt",
+    threads: int = 8,
+    progress: Progress = _noop,
+    is_cancelled: Callable[[], bool] | None = None,
+) -> dict[str, Any]:
+    """Run Kim Mel-Band RoFormer (MIT) in isolated envs/separation for ultra-clean vocals + instrumental."""
+    py = REPO_ROOT / "envs" / "separation" / "Scripts" / "python.exe"
+    if not py.exists():
+        raise RuntimeError(f"Isolated separation environment not found: {py}")
+    worker = Path(__file__).with_name("roformer_worker.py")
+    env = os.environ.copy()
+    env["OMP_NUM_THREADS"] = str(max(1, threads))
+    env["MKL_NUM_THREADS"] = str(max(1, threads))
+
+    t0 = time.perf_counter()
+    proc = subprocess.Popen(
+        [str(py), str(worker), "--input", str(input_path), "--out-dir", str(out_dir), "--model", model],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+    )
+    result_payload: dict[str, Any] | None = None
+    assert proc.stdout is not None
+    try:
+        for line in proc.stdout:
+            if is_cancelled and is_cancelled():
+                proc.terminate()
+                raise RuntimeError("RoFormer separation cancelled by user")
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                evt = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if evt.get("event") == "progress":
+                progress(float(evt.get("progress", 0.0)), str(evt.get("message", "")))
+            elif evt.get("event") == "done":
+                result_payload = evt
+        ret = proc.wait()
+        if ret != 0:
+            err = proc.stderr.read() if proc.stderr else ""
+            raise RuntimeError(f"RoFormer worker failed (exit {ret}): {err.strip()[-400:]}")
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+
+    if not result_payload:
+        raise RuntimeError("RoFormer worker exited without returning stem paths")
+
+    stem_paths = {k: Path(v) for k, v in result_payload["stems"].items()}
+    progress(0.95, "Auditing RoFormer stem quality")
+    quality = audit_stems(input_path, stem_paths)
+    progress(1.0, "RoFormer separation complete")
+    return {
+        "model": result_payload["model"],
+        "device": result_payload["device"],
+        "duration_s": round(time.perf_counter() - t0, 2),
+        "stems": result_payload["stems"],
+        "quality": quality,
+    }

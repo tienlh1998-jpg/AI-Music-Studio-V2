@@ -243,3 +243,68 @@ def register_default_jobs(jm: JobManager, pm: ProjectManager) -> None:
         return {"analysis": res}
 
     jm.register("separation.demucs", handle_separation, pool="heavy")
+
+    def handle_roformer_separation(params: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+        from engines.separation.runner import run_roformer_vocal_separation
+
+        project_id = params["project_id"]
+        version_id = params["audio_version_id"]
+        model = str(params.get("model") or "model_mel_band_roformer_ep_3005_sdr_11.4360.ckpt")
+        threads = int(params.get("threads") or 8)
+
+        proj = pm.get(project_id)
+        ver = proj.get_version(version_id)
+        out_dir = proj.derived_path(f"roformer_{ver['id']}")
+        sep_res = run_roformer_vocal_separation(
+            proj.path(ver["relative_path"]), out_dir, model=model, threads=threads,
+            progress=lambda p, m: ctx.report(p, m), is_cancelled=lambda: ctx.cancelled,
+        )
+        registered: dict[str, Any] = {}
+        for stem_name, stem_path_str in sep_res["stems"].items():
+            sv = proj.add_derived_version(
+                parent_version_id=version_id,
+                file_path=Path(stem_path_str),
+                processing=[{"op": "roformer_separation", "model": model, "stem": stem_name}],
+                label=f"stem:{stem_name}_roformer",
+                asset_kind="stem",
+                asset_name=f"{ver['asset_name']} [{stem_name} RoFormer]",
+            )
+            registered[stem_name] = sv
+        ck = cache_key(ver["sha256"], "sep.roformer_vocal", "0.49.1", {"model": model})
+        res = AnalysisResult(
+            id=new_id("an_"),
+            audio_version_id=version_id,
+            analysis_type="stem_separation",
+            engine_id="sep.roformer_vocal",
+            engine_version="0.49.1",
+            model_version=model,
+            config={"model": model},
+            input_hash=ver["sha256"],
+            cache_key=ck,
+            duration_s=sep_res["duration_s"],
+            status="ok",
+            confidence=None,
+            warnings=sep_res["quality"]["warnings"],
+            data={"stems": registered, "quality": sep_res["quality"], "device": sep_res["device"]},
+        ).model_dump(mode="json")
+        proj.store_analysis(res)
+        return {"analysis": res}
+
+    jm.register("separation.roformer", handle_roformer_separation, pool="heavy")
+
+    def handle_polyphonic_midi(params: dict[str, Any], ctx: JobContext) -> dict[str, Any]:
+        from engines.transcription import transcribe_audio_to_midi
+
+        project_id = params["project_id"]
+        version_id = params["audio_version_id"]
+        proj = pm.get(project_id)
+        ver = proj.get_version(version_id)
+        fname = f"{ver['id']}_polyphonic.mid"
+        out_mid = proj.path(f"exports/{fname}")
+        res = transcribe_audio_to_midi(
+            proj.path(ver["relative_path"]), out_mid, progress=lambda p, m: ctx.report(p, m),
+        )
+        res["download_url"] = f"/projects/{project_id}/exports/{fname}"
+        return res
+
+    jm.register("transcription.basic_pitch", handle_polyphonic_midi, pool="heavy")

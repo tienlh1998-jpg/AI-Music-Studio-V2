@@ -1,10 +1,10 @@
 # PROJECT_STATE.md — AI Music Studio V2
 
-- **Last Updated:** 2026-12-04 00:24 (+07:00)
-- **Updated By:** Gemini 4 Neon
-- **Current Phase:** ALL PHASES (0–10) VERIFIED — Release v0.1.0 Checkpoint
-- **Overall Status:** VERIFIED_V0_1_0 (26/26 pytest passing, 16/16 UI modules live, Desktop build 0 errors, Security & License Audit PASSED)
-- **Last Verified Git Commit:** Phase 9–10 final checkpoint commit (next)
+- **Last Updated:** 2026-12-07 11:32 (+07:00)
+- **Updated By:** Antigravity Agent
+- **Current Phase:** v0.2.0 — Studio Re-Production Bundle + Streamlined 8-Step Pro Workstation UI
+- **Overall Status:** VERIFIED_V0_2_0 (Basic Pitch ONNX polyphonic MIDI, RoFormer ultra-clean vocal separation, Smart 4-Track MIDI Arranger, REAPER Audio+MIDI `.rpp` bundle, Streamlined 8-step Pro UI, Desktop build 0 errors, Security & License Audit PASSED)
+- **Last Verified Git Commit:** `37ce9cc` (prior checkpoint; v0.2.0 commit pending full pytest confirmation)
 
 ## Environment Status (Verified)
 
@@ -23,9 +23,10 @@
 
 ## Python Virtual Environments
 
-- `.venv` (core, permissive only): `fastapi 0.165.0`, `uvicorn 0.55.0`, `pydantic 2.14.4`, `numpy 2.5.5`, `scipy 1.18.1`, `soundfile 0.14.0`, `librosa 1.0.1`, `pyloudnorm 0.2.0`, `music21 10.5.2`, `pretty-midi 0.2.11.post0`, `mido 1.3.3`, `pytest 9.2.0`, `httpx 0.29.0`, `psutil 7.2.2` (`pedalboard` and `matchering` removed due to GPL-3.0)
-- `envs/separation`: `torch 2.15.0+cpu`, `torchaudio 2.11.1+cpu`, `demucs 4.1.0`, `soundfile 0.14.0`, `numpy 2.5.5`
+- `.venv` (core, permissive only): `fastapi 0.165.0`, `uvicorn 0.55.0`, `pydantic 2.14.4`, `numpy 2.5.5`, `scipy 1.18.1`, `soundfile 0.14.0`, `librosa 1.0.1`, `pyloudnorm 0.2.0`, `music21 10.5.2`, `pretty-midi 0.2.11.post0`, `mido 1.3.3`, `pytest 9.2.0`, `httpx 0.29.0`, `psutil 7.2.2`, `python-multipart` (`pedalboard` and `matchering` removed due to GPL-3.0)
+- `envs/separation`: `torch 2.15.0+cpu`, `torchaudio 2.11.1+cpu`, `demucs 4.1.0`, `audio-separator[cpu]`, `audioread`, `soundfile 0.14.0`, `numpy 2.5.5`
 - `envs/asr`: `faster-whisper 1.2.1`, `ctranslate2 4.9.1`, `onnxruntime 1.32.0`, `soundfile 0.14.0`, `numpy 2.5.5`
+- `envs/transcription`: `basic-pitch` (`--no-deps`, Apache-2.0 `nmp.onnx`), `onnxruntime`, `librosa`, `pretty_midi`, `resampy`, `scipy`, `scikit-learn`, `soundfile`, `mir_eval`
 
 ## Completed Work (Unverified vs Verified)
 

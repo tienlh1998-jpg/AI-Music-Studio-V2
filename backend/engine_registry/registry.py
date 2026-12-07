@@ -255,6 +255,36 @@ def build_default_registry() -> EngineRegistry:
         health_check=_check_import("music21"),
     ))
     reg.register(EngineSpec(
+        engine_id="midi.basic_pitch_onnx",
+        name="Basic Pitch Polyphonic Audio-to-MIDI (Isolated ONNX CPU)",
+        version="0.4.0",
+        capabilities=["polyphonic_audio_to_midi", "note_transcription"],
+        input_schema="AudioVersion",
+        output_schema="MIDI (.mid)",
+        hardware_requirements="CPU (ONNX Runtime)",
+        runtime_requirements="envs/transcription (basic-pitch + onnxruntime)",
+        supported_platforms=["win32", "linux", "darwin"],
+        code_license="Apache-2.0",
+        model_weight_license="Apache-2.0 (Spotify ICASSP 2022)",
+        runtime_env="envs/transcription",
+        health_check=_check_env_python("envs/transcription", "basic_pitch"),
+    ))
+    reg.register(EngineSpec(
+        engine_id="sep.roformer_vocal",
+        name="Kim Mel-Band RoFormer Ultra-Clean Vocal Separator (Isolated)",
+        version="0.49.1",
+        capabilities=["vocal_separation_roformer", "instrumental_extraction"],
+        input_schema="AudioVersion",
+        output_schema="Stem[] (vocals, instrumental)",
+        hardware_requirements="CPU (~2 GB RAM) or CUDA",
+        runtime_requirements="envs/separation (audio-separator + torch)",
+        supported_platforms=["win32", "linux", "darwin"],
+        code_license="MIT",
+        model_weight_license="MIT (KimberleyJSN Mel-Band RoFormer)",
+        runtime_env="envs/separation",
+        health_check=_check_env_python("envs/separation", "audio_separator"),
+    ))
+    reg.register(EngineSpec(
         engine_id="sep.demucs",
         name="Demucs 4-Stem Separator (Isolated CPU Worker)",
         version="4.1.0",

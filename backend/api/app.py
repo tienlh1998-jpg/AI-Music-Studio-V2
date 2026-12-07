@@ -74,7 +74,13 @@ class VocalAuditReq(BaseModel):
 
 class SeparateReq(BaseModel):
     audio_version_id: str
-    model: str = "htdemucs"
+    engine: str = "demucs"  # "demucs" | "roformer"
+    model: str | None = None
+
+
+class ArrangeMidiReq(BaseModel):
+    style: str = "ballad_piano_arpeggio"
+    create_preview_wav: bool = True
 
 
 class CompareReq(BaseModel):
@@ -461,11 +467,45 @@ def create_app(
     @app.post("/projects/{project_id}/separate", status_code=202, dependencies=[Depends(require_auth)])
     def start_separation(project_id: str, req: SeparateReq) -> dict[str, Any]:
         pm.get(project_id).get_version(req.audio_version_id)
+        if req.engine == "roformer":
+            return jm.submit(
+                "separation.roformer",
+                params={"project_id": project_id, "audio_version_id": req.audio_version_id,
+                        "model": req.model or "model_mel_band_roformer_ep_3005_sdr_11.4360.ckpt",
+                        "threads": int(settings.get("cpu_threads", 8))},
+            )
         return jm.submit(
             "separation.demucs",
             params={"project_id": project_id, "audio_version_id": req.audio_version_id,
-                    "model": req.model, "threads": int(settings.get("cpu_threads", 8))},
+                    "model": req.model or "htdemucs", "threads": int(settings.get("cpu_threads", 8))},
         )
+
+    @app.post("/projects/{project_id}/versions/{version_id}/transcribe-midi", status_code=202, dependencies=[Depends(require_auth)])
+    def start_polyphonic_midi(project_id: str, version_id: str) -> dict[str, Any]:
+        pm.get(project_id).get_version(version_id)
+        return jm.submit(
+            "transcription.basic_pitch",
+            params={"project_id": project_id, "audio_version_id": version_id},
+        )
+
+    @app.post("/projects/{project_id}/versions/{version_id}/arrange-midi", status_code=201, dependencies=[Depends(require_auth)])
+    def arrange_midi(project_id: str, version_id: str, req: ArrangeMidiReq) -> dict[str, Any]:
+        from engines.composition.arranger import generate_arrangement_midi
+
+        p = pm.get(project_id)
+        v = p.get_version(version_id)
+        an = p.latest_analysis(version_id, "music_intelligence")
+        if not an:
+            raise HTTPException(status_code=400, detail="Chạy Phân tích Âm nhạc trước để có hợp âm & BPM.")
+        fname = f"{v['id']}_arrangement_{req.style}.mid"
+        dest_mid = p.path(f"exports/{fname}")
+        prev_wav = p.derived_path(f"{v['id']}_arrangement_{req.style}_preview.wav") if req.create_preview_wav else None
+        res = generate_arrangement_midi(an["data"], dest_mid, style=req.style, preview_wav=prev_wav)
+        res["download_url"] = f"/projects/{project_id}/exports/{fname}"
+        if prev_wav and prev_wav.exists():
+            pv = p.add_derived_version(version_id, prev_wav, processing=[{"op": "smart_arranger", "style": req.style}], label=f"arrange:{req.style}")
+            res["preview_version"] = pv
+        return res
 
     # ------------------------------------------------------------------ jobs
     @app.get("/jobs", dependencies=[Depends(require_auth)])
@@ -802,8 +842,19 @@ def create_app(
                 th = p.latest_analysis(selected[0]["id"], "music_theory")
                 for f in (th or {}).get("data", {}).get("findings", []):
                     markers.append({"time": f["start"], "label": f["title"], "category": f["category"]})
-        fname = f"{p.id}_session.rpp"
-        res = export_reaper_project(p.path(f"exports/{fname}"), tracks=tracks, markers=markers, tempo_bpm=tempo_bpm)
+        # Auto-include all exported MIDI files in the project (Arrangement + Polyphonic + Analysis MIDI)
+        exports_dir = p.path("exports")
+        midi_tracks: list[dict[str, Any]] = []
+        if exports_dir.is_dir():
+            dur_ref = float(selected[0]["duration_s"]) if selected else 180.0
+            for mf in sorted(exports_dir.glob("*.mid")):
+                midi_tracks.append({"name": mf.stem, "file_path": str(mf), "duration_s": dur_ref})
+
+        fname = f"{p.id}_studio_session.rpp"
+        res = export_reaper_project(
+            p.path(f"exports/{fname}"), tracks=tracks, markers=markers,
+            tempo_bpm=tempo_bpm, midi_tracks=midi_tracks,
+        )
         res["download_url"] = f"/projects/{project_id}/exports/{fname}"
         return res
 

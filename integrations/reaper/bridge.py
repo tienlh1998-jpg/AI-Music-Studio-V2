@@ -52,10 +52,12 @@ def export_reaper_project(
     tracks: list[dict[str, Any]],
     markers: list[dict[str, Any]] | None = None,
     tempo_bpm: float = 120.0,
+    midi_tracks: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Generate a valid REAPER .RPP project file containing audio tracks and Theory Doctor markers.
+    """Generate a valid REAPER .RPP project file containing audio tracks, MIDI tracks, and Theory Doctor markers.
 
-    Each track dict: ``{"name": str, "file_path": str, "duration_s": float, "gain": 1.0, "pan": 0.0}``
+    Each audio track dict: ``{"name": str, "file_path": str, "duration_s": float, "gain": 1.0, "pan": 0.0}``
+    Each midi track dict: ``{"name": str, "file_path": str, "duration_s": float}``
     Each marker dict: ``{"time": float, "label": str, "category": str}``
     """
     lines = [
@@ -102,6 +104,26 @@ def export_reaper_project(
             "  >",
         ])
 
+    # Add MIDI tracks (ready for VST3 virtual instruments: Spitfire LABS, Ample Guitar, SSD5, etc.)
+    for mt in midi_tracks or []:
+        tname = _rpp_escape(str(mt.get("name", "MIDI Track")))
+        fpath = str(Path(mt["file_path"]).resolve())
+        dur = max(0.1, float(mt.get("duration_s", 10.0)))
+        lines.extend([
+            "  <TRACK",
+            f'    NAME "[MIDI] {tname}"',
+            "    VOLPAN 1.000000 0.000000 -1 -1 1",
+            "    <ITEM",
+            "      POSITION 0.0",
+            f"      LENGTH {dur:.6f}",
+            f'      NAME "{tname}"',
+            "      <SOURCE MIDI",
+            f'        FILE "{fpath}"',
+            "      >",
+            "    >",
+            "  >",
+        ])
+
     lines.append(">")
     dest_rpp.parent.mkdir(parents=True, exist_ok=True)
     dest_rpp.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -109,6 +131,7 @@ def export_reaper_project(
         "rpp_path": str(dest_rpp),
         "filename": dest_rpp.name,
         "tracks": len(tracks),
+        "midi_tracks": len(midi_tracks or []),
         "markers": len(markers or []),
         "tempo_bpm": tempo_bpm,
         "size_bytes": dest_rpp.stat().st_size,

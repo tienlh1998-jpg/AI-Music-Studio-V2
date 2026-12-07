@@ -1,11 +1,11 @@
 # HANDOFF.md — AI Music Studio V2
 
-- **Timestamp:** 2026-12-04 00:24 (+07:00)
-- **Active Agent:** Gemini 4 Neon
-- **Current Objective:** All planned phases (Phases 0–10) for v0.1.0 are COMPLETE & VERIFIED. Future enhancements: Windows installer packaging (`electron-builder` + PyInstaller), live PhoWhisper CT2 benchmark on Vietnamese vocal samples, and `audio-separator` Kim Mel-Band RoFormer integration.
-- **Current Task ID:** `DONE (v0.1.0)`
-- **Last Completed Task:** `T-900`, `T-1000` (Phase 9 & Phase 10 VERIFIED — 26/26 pytest, 16/16 UI modules, Security/License Audit PASSED)
-- **Last Known Working State:** Full local-first Music Intelligence Workstation v0.1.0 verified; see `docs/reports/FINAL_VERIFICATION_REPORT.md`.
+- **Timestamp:** 2026-12-07 11:32 (+07:00)
+- **Active Agent:** Antigravity Agent
+- **Current Objective:** Completed the 3-part Suno-to-Studio Re-Production Bundle (Basic Pitch ONNX polyphonic MIDI, Kim Mel-Band RoFormer ultra-clean vocal separation, Smart 4-Track MIDI Arranger + REAPER Audio+MIDI `.rpp` exporter) and streamlined the Desktop UI from 16 tabs to 8 focused Pro workflow steps.
+- **Current Task ID:** `DONE (v0.2.0)`
+- **Last Completed Task:** Studio Re-Production Bundle + 8-Step Pro UI + AI Producer Autopilot (River AI)
+- **Last Known Working State:** Backend running on `http://127.0.0.1:18765`, Vite UI on `http://127.0.0.1:5173`, `npm run build` 0 errors, `audit_release.py` PASSED, `test_reproduction_bundle.py` PASSED.
 
 ## Relevant Files
 
