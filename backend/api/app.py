@@ -79,8 +79,50 @@ class SeparateReq(BaseModel):
 
 
 class ArrangeMidiReq(BaseModel):
-    style: str = "ballad_piano_arpeggio"
+    style: str = "auto"
+    follow_energy: bool = True
+    suno_style_hint: str = ""
     create_preview_wav: bool = True
+
+
+class KaraokeSyncReq(BaseModel):
+    audio_version_id: str
+    asr_model: str = "tiny"
+    language: str = "vi"
+    reference_lyrics: str = ""
+
+
+class KaraokeSaveReq(BaseModel):
+    lines: list[dict[str, Any]]
+
+
+class VocalPolishReq(BaseModel):
+    audio_version_id: str
+    noise_gate_db: float = -42.0
+    pitch_strength: float = 0.55
+    eq_preset: str = "bright_studio"
+    de_ess_amount: float = 0.45
+    comp_preset: str = "balanced"
+    reverb_preset: str = "ballad_hall"
+    label: str = "vocal_studio_polished"
+
+
+class VocalMixOverBeatReq(BaseModel):
+    vocal_version_id: str
+    beat_version_id: str
+    vocal_gain_db: float = 0.5
+    beat_gain_db: float = -1.5
+    sync_shift_ms: float = -60.0
+    polish_vocal: bool = True
+    noise_gate_db: float = -42.0
+    pitch_strength: float = 0.55
+    eq_preset: str = "bright_studio"
+    de_ess_amount: float = 0.45
+    comp_preset: str = "balanced"
+    reverb_preset: str = "ballad_hall"
+    master_preset: str = "streaming_balanced_-14"
+    label: str = "my_vocal_master"
+    export_format: str = "mp3"
 
 
 class CompareReq(BaseModel):
@@ -497,13 +539,26 @@ def create_app(
         an = p.latest_analysis(version_id, "music_intelligence")
         if not an:
             raise HTTPException(status_code=400, detail="Chạy Phân tích Âm nhạc trước để có hợp âm & BPM.")
+        # Auto-pick Suno style prompt hint from project if caller did not pass one
+        hint = req.suno_style_hint
+        if not hint:
+            prompts = p.list_prompts()
+            if prompts:
+                hint = str(prompts[0].get("text") or "")
         fname = f"{v['id']}_arrangement_{req.style}.mid"
         dest_mid = p.path(f"exports/{fname}")
         prev_wav = p.derived_path(f"{v['id']}_arrangement_{req.style}_preview.wav") if req.create_preview_wav else None
-        res = generate_arrangement_midi(an["data"], dest_mid, style=req.style, preview_wav=prev_wav)
+        res = generate_arrangement_midi(
+            an["data"], dest_mid, style=req.style, preview_wav=prev_wav,
+            suno_style_hint=hint, follow_energy=req.follow_energy,
+        )
         res["download_url"] = f"/projects/{project_id}/exports/{fname}"
         if prev_wav and prev_wav.exists():
-            pv = p.add_derived_version(version_id, prev_wav, processing=[{"op": "smart_arranger", "style": req.style}], label=f"arrange:{req.style}")
+            pv = p.add_derived_version(
+                version_id, prev_wav,
+                processing=[{"op": "smart_arranger", "style": res["style"], "follow_energy": req.follow_energy}],
+                label=f"arrange:{res['style']}",
+            )
             res["preview_version"] = pv
         return res
 
@@ -926,6 +981,172 @@ def create_app(
             label=req.label,
         )
         return {"version": final_v, "vocal_repair": vocal_rep, "bass_repair": bass_rep, "remix_report": rmx_rep}
+
+    # ------------------------------------------------------------------ Recording, Karaoke Teleprompter & Studio Vocal Chain
+    @app.post("/projects/{project_id}/record-vocal", status_code=201, dependencies=[Depends(require_auth)])
+    async def upload_recorded_vocal(
+        project_id: str,
+        file: UploadFile = File(...),
+        label: str = "my_vocal_take",
+    ) -> dict[str, Any]:
+        import subprocess
+        from backend.core.utils import new_id
+
+        p = pm.get(project_id)
+        raw_ext = Path(file.filename or "take.webm").suffix.lower() or ".webm"
+        tmp_raw = p.path(f"temp/{new_id('rec_')}{raw_ext}")
+        tmp_raw.parent.mkdir(parents=True, exist_ok=True)
+        with tmp_raw.open("wb") as f:
+            while chunk := await file.read(1024 * 1024):
+                f.write(chunk)
+
+        wav_dst = p.path(f"temp/{new_id('rec_')}.wav")
+        try:
+            if raw_ext == ".wav":
+                wav_dst = tmp_raw
+            else:
+                res = subprocess.run(
+                    ["ffmpeg", "-y", "-i", str(tmp_raw), "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", str(wav_dst)],
+                    capture_output=True, text=True, timeout=120, check=False,
+                )
+                if res.returncode != 0 or not wav_dst.exists():
+                    raise HTTPException(status_code=400, detail=f"FFmpeg decode recording failed: {res.stderr[-250:]}")
+            imported = p.import_audio(wav_dst, name=f"{label}.wav", label=label)
+            return imported
+        finally:
+            if tmp_raw.exists():
+                tmp_raw.unlink(missing_ok=True)
+            if wav_dst != tmp_raw and wav_dst.exists():
+                wav_dst.unlink(missing_ok=True)
+
+    @app.get("/projects/{project_id}/karaoke-lyrics", dependencies=[Depends(require_auth)])
+    def get_karaoke_lyrics(project_id: str) -> dict[str, Any]:
+        import json
+
+        p = pm.get(project_id)
+        kf = p.path("karaoke_lyrics.json")
+        if not kf.exists():
+            return {"lines": [], "source": None}
+        return json.loads(kf.read_text(encoding="utf-8"))
+
+    @app.put("/projects/{project_id}/karaoke-lyrics", dependencies=[Depends(require_auth)])
+    def save_karaoke_lyrics(project_id: str, req: KaraokeSaveReq) -> dict[str, Any]:
+        import json
+
+        p = pm.get(project_id)
+        payload = {"lines": req.lines, "source": "user_edited"}
+        p.path("karaoke_lyrics.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        return payload
+
+    @app.post("/projects/{project_id}/karaoke-lyrics/generate", dependencies=[Depends(require_auth)])
+    def generate_karaoke_lyrics(project_id: str, req: KaraokeSyncReq) -> dict[str, Any]:
+        import json
+        from engines.vietnamese.analyzer import run_asr_subprocess
+
+        p = pm.get(project_id)
+        v = p.get_version(req.audio_version_id)
+        audio_p = p.path(v["relative_path"])
+        asr = run_asr_subprocess(
+            audio_p, model=req.asr_model, language=req.language,
+            threads=int(settings.get("cpu_threads", 8)),
+        )
+        segs = asr.get("segments") or []
+        lines: list[dict[str, Any]] = []
+        ref_lines = [ln.strip() for ln in (req.reference_lyrics or "").splitlines() if ln.strip() and not ln.strip().startswith("[")]
+        if ref_lines and segs:
+            # Map user's clean Vietnamese lyrics proportionally across detected vocal span
+            t_start = float(segs[0]["start"])
+            t_end = max(t_start + 1.0, float(segs[-1]["end"]))
+            span = (t_end - t_start) / len(ref_lines)
+            for idx, txt in enumerate(ref_lines):
+                ls = round(t_start + idx * span, 2)
+                le = round(t_start + (idx + 1) * span, 2)
+                lines.append({"start": ls, "end": le, "text": txt, "words": []})
+        else:
+            for s in segs:
+                lines.append({
+                    "start": float(s["start"]),
+                    "end": float(s["end"]),
+                    "text": str(s["text"]).strip(),
+                    "words": s.get("words") or [],
+                })
+        payload = {"lines": lines, "source": f"whisper:{req.asr_model}", "audio_version_id": req.audio_version_id}
+        p.path("karaoke_lyrics.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        return payload
+
+    @app.post("/projects/{project_id}/vocal-studio/polish", status_code=201, dependencies=[Depends(require_auth)])
+    def vocal_studio_polish(project_id: str, req: VocalPolishReq) -> dict[str, Any]:
+        from backend.core.utils import new_id
+        from engines.dsp.vocal_studio import polish_vocal_track
+
+        p = pm.get(project_id)
+        v = p.get_version(req.audio_version_id)
+        # Auto-detect project key for scale-aware pitch tune
+        key_root_pc = None
+        key_mode = "minor"
+        for ver in p.list_versions():
+            mi = p.latest_analysis(ver["id"], "music_intelligence")
+            if mi and (mi.get("data") or {}).get("key"):
+                k = mi["data"]["key"]
+                key_root_pc = k.get("tonic_pc")
+                key_mode = str(k.get("mode") or "minor")
+                break
+        dst = p.derived_path(f"{new_id('vp_')}.wav")
+        rep = polish_vocal_track(
+            p.path(v["relative_path"]), dst,
+            noise_gate_db=req.noise_gate_db,
+            pitch_strength=req.pitch_strength,
+            key_root_pc=key_root_pc,
+            key_mode=key_mode,
+            eq_preset=req.eq_preset,
+            de_ess_amount=req.de_ess_amount,
+            comp_preset=req.comp_preset,
+            reverb_preset=req.reverb_preset,
+        )
+        nv = p.add_derived_version(req.audio_version_id, dst, processing=[{"op": "vocal_studio_polish", **rep["settings"]}], label=req.label)
+        return {"version": nv, "report": rep}
+
+    @app.post("/projects/{project_id}/vocal-studio/mix-over-beat", status_code=201, dependencies=[Depends(require_auth)])
+    def vocal_studio_mix(project_id: str, req: VocalMixOverBeatReq) -> dict[str, Any]:
+        from backend.core.utils import new_id
+        from engines.dsp.vocal_studio import mix_vocal_with_beat
+
+        p = pm.get(project_id)
+        vv = p.get_version(req.vocal_version_id)
+        bv = p.get_version(req.beat_version_id)
+        key_root_pc = None
+        key_mode = "minor"
+        for ver in p.list_versions():
+            mi = p.latest_analysis(ver["id"], "music_intelligence")
+            if mi and (mi.get("data") or {}).get("key"):
+                k = mi["data"]["key"]
+                key_root_pc = k.get("tonic_pc")
+                key_mode = str(k.get("mode") or "minor")
+                break
+        ext = req.export_format.lower().lstrip(".")
+        if ext not in ("wav", "flac", "mp3"):
+            raise HTTPException(status_code=400, detail=f"Unsupported export format: {ext}")
+        dst = p.derived_path(f"{new_id('vmix_')}.{ext}")
+        rep = mix_vocal_with_beat(
+            p.path(vv["relative_path"]), p.path(bv["relative_path"]), dst,
+            vocal_gain_db=req.vocal_gain_db,
+            beat_gain_db=req.beat_gain_db,
+            sync_shift_ms=req.sync_shift_ms,
+            master_preset=req.master_preset,
+            polish_vocal=req.polish_vocal,
+            polish_kwargs={
+                "noise_gate_db": req.noise_gate_db,
+                "pitch_strength": req.pitch_strength,
+                "key_root_pc": key_root_pc,
+                "key_mode": key_mode,
+                "eq_preset": req.eq_preset,
+                "de_ess_amount": req.de_ess_amount,
+                "comp_preset": req.comp_preset,
+                "reverb_preset": req.reverb_preset,
+            },
+        )
+        nv = p.add_derived_version(req.vocal_version_id, dst, processing=[{"op": "vocal_studio_mix", "beat_id": req.beat_version_id, "preset": req.master_preset}], label=req.label)
+        return {"version": nv, "report": rep}
 
     # ------------------------------------------------------------------ Phase 9: AI Composer & Experimental Music Lab
     @app.post("/projects/{project_id}/compose", status_code=201, dependencies=[Depends(require_auth)])

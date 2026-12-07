@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ApiClient, resolveConfig } from "./api";
 import { EnergyChart, WaveformData, WaveformView } from "./components/WaveformView";
+import { VocalRecordingStudio } from "./components/VocalRecordingStudio";
 
 type NavKey =
   | "projects"
@@ -16,7 +17,7 @@ const WORKFLOW_TABS: { key: NavKey; vi: string; en: string }[] = [
   { key: "projects", vi: "1. Dự án & Media", en: "1. Projects & Media" },
   { key: "analysis", vi: "2. Phân tích & Nhạc lý", en: "2. Analysis & Theory" },
   { key: "stems", vi: "3. Tách Stem (AI)", en: "3. Stem Separation" },
-  { key: "vocal", vi: "4. Bác sĩ Vocal & Việt", en: "4. Vocal & Vietnamese" },
+  { key: "vocal", vi: "4. Thu âm & Studio Vocal", en: "4. Record & Vocal Studio" },
   { key: "arrange", vi: "5. Phối khí & REAPER", en: "5. Arrange & REAPER" },
   { key: "suno", vi: "6. Suno & So sánh A/B", en: "6. Suno & A/B Lab" },
   { key: "mix_master", vi: "7. Sửa, Mix & Master", en: "7. Repair, Mix & Master" },
@@ -46,7 +47,8 @@ export function App() {
   const [stemReport, setStemReport] = useState<any | null>(null);
   const [sepEngine, setSepEngine] = useState<"roformer" | "demucs">("roformer");
 
-  const [arrangeStyle, setArrangeStyle] = useState("ballad_piano_arpeggio");
+  const [arrangeStyle, setArrangeStyle] = useState("auto");
+  const [followEnergy, setFollowEnergy] = useState(true);
   const [arrangeResult, setArrangeResult] = useState<any | null>(null);
   const [polyMidiMsg, setPolyMidiMsg] = useState<string | null>(null);
   const [reaperResult, setReaperResult] = useState<any | null>(null);
@@ -267,7 +269,7 @@ export function App() {
     if (!api || !activeProject || !activeVersion) return;
     try {
       const res = await api.post<any>(`/projects/${activeProject.id}/versions/${activeVersion.id}/arrange-midi`, {
-        style: arrangeStyle, create_preview_wav: true,
+        style: arrangeStyle, follow_energy: followEnergy, create_preview_wav: true,
       });
       setArrangeResult(res);
       await openProject(activeProject.id);
@@ -642,9 +644,20 @@ export function App() {
             </div>
           )}
 
-          {/* 4. VOCAL DOCTOR & VIETNAMESE */}
+          {/* 4. RECORDING, KARAOKE, VOCAL STUDIO & DIAGNOSTICS */}
           {nav === "vocal" && (
             <>
+              <VocalRecordingStudio
+                api={api}
+                project={activeProject}
+                versions={activeProject?.versions || []}
+                activeVersion={activeVersion}
+                onPlayVersion={playVersionNow}
+                onRefreshProject={async () => { if (activeProject) await openProject(activeProject.id); }}
+                onError={(msg) => setError(msg)}
+                L={L}
+              />
+
               <div className="card">
                 <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
                   <h3 style={{ margin: 0 }}>{L("Bác sĩ Vocal (Khuyên chạy trên stem Vocals)", "Vocal Doctor")}</h3>
@@ -700,13 +713,18 @@ export function App() {
                   {L("Tạo khung nhạc nền MIDI sạch gồm 4 track (Piano, Acoustic Guitar, Electric Bass, Drums) khớp đúng hợp âm & BPM của bài Suno, kèm bản nghe thử ngay lập tức.",
                      "Generate clean 4-track MIDI backing (Piano, Guitar, Bass, Drums) locked to your song's real Chords & BPM, plus instant audio preview.")}
                 </p>
-                <div className="row">
+                <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
                   <select value={arrangeStyle} onChange={(e) => setArrangeStyle(e.target.value)}>
+                    <option value="auto">{L("★ Tự động theo bản gốc Suno (Auto-Detect)", "★ Auto-Detect from Original Suno")}</option>
                     <option value="ballad_piano_arpeggio">Ballad Piano Arpeggio + Soft Guitar</option>
                     <option value="acoustic_guitar_strum">Acoustic Guitar Strumming + Pad</option>
                     <option value="pop_groove">Pop Keys + Tight Bass + Pop Drums</option>
                     <option value="rnb_rhodes">R&amp;B Rhodes + Sub Bass + Rimshot</option>
                   </select>
+                  <label className="row" style={{ fontSize: 12 }}>
+                    <input type="checkbox" checked={followEnergy} onChange={(e) => setFollowEnergy(e.target.checked)} />
+                    <span>{L("Bám cao trào bản gốc (Intro/Verse êm → Chorus bung)", "Follow original dynamics (Soft Verse → Full Chorus)")}</span>
+                  </label>
                   <button className="btn primary" disabled={!activeProject || !activeVersion} onClick={handleArrangeMidi}>
                     {L("Tạo Bản Phối MIDI 4-Track", "Generate 4-Track MIDI Arrangement")}
                   </button>
@@ -719,7 +737,7 @@ export function App() {
                 {arrangeResult && (
                   <div className="card" style={{ marginTop: 10, borderColor: "var(--ok)" }}>
                     <div className="row" style={{ justifyContent: "space-between" }}>
-                      <strong>{arrangeResult.filename} ({arrangeResult.bpm} BPM)</strong>
+                      <strong>{arrangeResult.filename} ({arrangeResult.bpm} BPM • {arrangeResult.style})</strong>
                       <div className="row">
                         {arrangeResult.preview_version && (
                           <button className="btn primary" onClick={() => playVersionNow(arrangeResult.preview_version)}>▶ Nghe bản phối thử</button>
@@ -729,6 +747,9 @@ export function App() {
                         </a>
                       </div>
                     </div>
+                    {arrangeResult.style_reason && (
+                      <div style={{ color: "var(--accent)", fontSize: 12, marginTop: 4 }}>{arrangeResult.style_reason}</div>
+                    )}
                     <div className="muted" style={{ marginTop: 4 }}>
                       Tracks: Piano ({arrangeResult.tracks?.Keys_Piano}), Guitar ({arrangeResult.tracks?.Acoustic_Guitar}), Bass ({arrangeResult.tracks?.Electric_Bass}), Drums ({arrangeResult.tracks?.Studio_Drums})
                     </div>

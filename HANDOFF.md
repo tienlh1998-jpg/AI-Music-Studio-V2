@@ -1,11 +1,11 @@
 # HANDOFF.md — AI Music Studio V2
 
-- **Timestamp:** 2026-12-07 11:32 (+07:00)
+- **Timestamp:** 2026-12-07 11:52 (+07:00)
 - **Active Agent:** Antigravity Agent
-- **Current Objective:** Completed the 3-part Suno-to-Studio Re-Production Bundle (Basic Pitch ONNX polyphonic MIDI, Kim Mel-Band RoFormer ultra-clean vocal separation, Smart 4-Track MIDI Arranger + REAPER Audio+MIDI `.rpp` exporter) and streamlined the Desktop UI from 16 tabs to 8 focused Pro workflow steps.
-- **Current Task ID:** `DONE (v0.2.0)`
-- **Last Completed Task:** Studio Re-Production Bundle + 8-Step Pro UI + AI Producer Autopilot (River AI)
-- **Last Known Working State:** Backend running on `http://127.0.0.1:18765`, Vite UI on `http://127.0.0.1:5173`, `npm run build` 0 errors, `audit_release.py` PASSED, `test_reproduction_bundle.py` PASSED.
+- **Current Objective:** Added Mini Recording Booth + Whisper-synced Karaoke Teleprompter + offline Studio Vocal Polish & Mix-Over-Beat DSP Chain in Tab 4 (`4. Thu âm & Studio Vocal`), plus Suno Auto-Detect Style & Energy-Aware dynamics in Smart MIDI Arranger.
+- **Current Task ID:** `DONE (v0.2.1)`
+- **Last Completed Task:** Recording Booth + Karaoke Teleprompter + Studio Vocal Chain + Dynamic Arranger
+- **Last Known Working State:** Backend live on `http://127.0.0.1:18765`, Vite UI on `http://127.0.0.1:5173`, `npm run build` 0 errors, `test_vocal_studio.py` 2/2 PASSED, `audit_release.py` PASSED.
 
 ## Relevant Files
 

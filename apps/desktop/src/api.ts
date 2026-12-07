@@ -69,8 +69,29 @@ export class ApiClient {
     });
   }
 
+  put<T = unknown>(path: string, body: unknown) {
+    return this.req<T>(path, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
   del<T = unknown>(path: string) {
     return this.req<T>(path, { method: "DELETE" });
+  }
+
+  async uploadRecording(projectId: string, blob: Blob, label: string) {
+    const fd = new FormData();
+    fd.append("file", blob, `${label}.webm`);
+    const q = `?label=${encodeURIComponent(label)}`;
+    const res = await fetch(`${this.cfg.apiUrl}/projects/${projectId}/record-vocal${q}`, {
+      method: "POST",
+      headers: this.headers(),
+      body: fd,
+    });
+    if (!res.ok) throw new Error(await res.text());
+    return res.json();
   }
 
   async uploadAudio(projectId: string, file: File) {
