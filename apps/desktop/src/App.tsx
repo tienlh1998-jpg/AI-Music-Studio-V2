@@ -286,6 +286,15 @@ export function App() {
     } catch (e: any) { setError(e.message); }
   };
 
+  const handleOpenReaper = async () => {
+    if (!api || !activeProject) return;
+    try {
+      const res = await api.post<any>(`/projects/${activeProject.id}/open-reaper`, { include_theory_markers: true });
+      setReaperResult(res);
+      setError(null);
+    } catch (e: any) { setError(e.message); }
+  };
+
   const handleAutoRepairRemix = async () => {
     if (!api || !activeProject) return;
     const orig = (activeProject.versions || []).find((v: any) => v.read_only) || activeVersion;
@@ -766,18 +775,31 @@ export function App() {
                          "Bundles Clean Vocal Audio + All MIDI Tracks + Tempo Map + Music Theory Markers in one .rpp file.")}
                     </div>
                   </div>
-                  <button className="btn primary" disabled={!activeProject} onClick={handleExportReaper}>
-                    {L("Xuất REAPER Studio (.rpp)", "Export REAPER (.rpp)")}
-                  </button>
+                  <div className="row">
+                    <button className="btn primary" disabled={!activeProject} onClick={handleOpenReaper}>
+                      {L("Mở thẳng trong REAPER", "Open Directly in REAPER")}
+                    </button>
+                    <button className="btn" disabled={!activeProject} onClick={handleExportReaper}>
+                      {L("Chỉ xuất file .rpp", "Export .rpp Only")}
+                    </button>
+                  </div>
                 </div>
                 {reaperResult && (
                   <div className="card" style={{ marginTop: 10, borderColor: "var(--ok)" }}>
                     <div className="row" style={{ justifyContent: "space-between" }}>
-                      <span><strong>{reaperResult.filename}</strong> — {reaperResult.tracks} audio tracks, {reaperResult.midi_tracks} MIDI tracks, {reaperResult.markers} markers</span>
-                      <a className="btn primary" href={`${api?.cfg.apiUrl}${reaperResult.download_url}?token=${encodeURIComponent(api?.cfg.apiToken || "")}`} download style={{ textDecoration: "none" }}>
+                      <span>
+                        <strong>{reaperResult.filename}</strong> — {reaperResult.tracks} audio tracks, {reaperResult.midi_tracks} MIDI tracks, {reaperResult.markers} markers
+                        {reaperResult.launched && <span className="badge ok" style={{ marginLeft: 8 }}>{L("Đã mở REAPER!", "Launched REAPER!")}</span>}
+                      </span>
+                      <a className="btn" href={`${api?.cfg.apiUrl}${reaperResult.download_url}?token=${encodeURIComponent(api?.cfg.apiToken || "")}`} download style={{ textDecoration: "none" }}>
                         ⬇ Tải file .rpp
                       </a>
                     </div>
+                    {reaperResult.rpp_path && (
+                      <div className="muted" style={{ fontSize: 11.5, marginTop: 6, wordBreak: "break-all" }}>
+                        {L("Đường dẫn dự án:", "Project file:")} <code>{reaperResult.rpp_path}</code>
+                      </div>
+                    )}
                   </div>
                 )}
                 <div className="muted" style={{ marginTop: 10, fontSize: 12 }}>

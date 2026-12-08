@@ -136,3 +136,22 @@ def export_reaper_project(
         "tempo_bpm": tempo_bpm,
         "size_bytes": dest_rpp.stat().st_size,
     }
+
+
+def launch_reaper_project(rpp_path: Path) -> dict[str, Any]:
+    """Launch local REAPER DAW directly with the exported .rpp project file as a separate OS process."""
+    info = detect_reaper()
+    if not info.get("installed") or not info.get("executable_path"):
+        raise RuntimeError("Không tìm thấy REAPER trên máy. Hãy cài REAPER hoặc kiểm tra đường dẫn cài đặt.")
+    rpp = Path(rpp_path).resolve()
+    if not rpp.is_file():
+        raise FileNotFoundError(f"REAPER project file not found: {rpp}")
+    exe = str(info["executable_path"])
+    creationflags = 0x00000008 if os.name == "nt" else 0  # DETACHED_PROCESS on Windows
+    subprocess.Popen([exe, str(rpp)], creationflags=creationflags)
+    return {
+        "launched": True,
+        "reaper_exe": exe,
+        "reaper_version": info.get("version"),
+        "rpp_path": str(rpp),
+    }

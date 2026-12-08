@@ -875,8 +875,8 @@ def create_app(
 
         return detect_reaper()
 
-    @app.post("/projects/{project_id}/export-reaper", dependencies=[Depends(require_auth)])
-    def reaper_export(project_id: str, req: ReaperExportReq) -> dict[str, Any]:
+    def _build_reaper_session(project_id: str, req: ReaperExportReq) -> dict[str, Any]:
+        import pretty_midi
         from integrations.reaper import export_reaper_project
 
         p = pm.get(project_id)
@@ -897,13 +897,34 @@ def create_app(
                 th = p.latest_analysis(selected[0]["id"], "music_theory")
                 for f in (th or {}).get("data", {}).get("findings", []):
                     markers.append({"time": f["start"], "label": f["title"], "category": f["category"]})
-        # Auto-include all exported MIDI files in the project (Arrangement + Polyphonic + Analysis MIDI)
+
+        # Auto-include exported MIDI files, exploding multi-track arrangements into separate per-instrument MIDI tracks
         exports_dir = p.path("exports")
+        split_dir = exports_dir / "midi_tracks"
         midi_tracks: list[dict[str, Any]] = []
         if exports_dir.is_dir():
             dur_ref = float(selected[0]["duration_s"]) if selected else 180.0
             for mf in sorted(exports_dir.glob("*.mid")):
-                midi_tracks.append({"name": mf.stem, "file_path": str(mf), "duration_s": dur_ref})
+                exploded = False
+                if "_arrangement_" in mf.name:
+                    try:
+                        pm_obj = pretty_midi.PrettyMIDI(str(mf))
+                        if len(pm_obj.instruments) > 1:
+                            split_dir.mkdir(parents=True, exist_ok=True)
+                            for idx_i, inst in enumerate(pm_obj.instruments):
+                                if not inst.notes:
+                                    continue
+                                single = pretty_midi.PrettyMIDI(initial_tempo=tempo_bpm)
+                                single.instruments.append(inst)
+                                clean_name = (inst.name or f"Track_{idx_i + 1}").replace(" ", "_")
+                                out_m = split_dir / f"{mf.stem}_{clean_name}.mid"
+                                single.write(str(out_m))
+                                midi_tracks.append({"name": clean_name, "file_path": str(out_m), "duration_s": dur_ref})
+                            exploded = True
+                    except Exception:
+                        exploded = False
+                if not exploded:
+                    midi_tracks.append({"name": mf.stem, "file_path": str(mf), "duration_s": dur_ref})
 
         fname = f"{p.id}_studio_session.rpp"
         res = export_reaper_project(
@@ -912,6 +933,21 @@ def create_app(
         )
         res["download_url"] = f"/projects/{project_id}/exports/{fname}"
         return res
+
+    @app.post("/projects/{project_id}/export-reaper", dependencies=[Depends(require_auth)])
+    def reaper_export(project_id: str, req: ReaperExportReq) -> dict[str, Any]:
+        return _build_reaper_session(project_id, req)
+
+    @app.post("/projects/{project_id}/open-reaper", dependencies=[Depends(require_auth)])
+    def reaper_open(project_id: str, req: ReaperExportReq) -> dict[str, Any]:
+        from integrations.reaper import launch_reaper_project
+
+        res = _build_reaper_session(project_id, req)
+        try:
+            launch = launch_reaper_project(Path(res["rpp_path"]))
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        return {**res, **launch}
 
     @app.get("/dsp/presets", dependencies=[Depends(require_auth)])
     def dsp_presets() -> dict[str, Any]:
