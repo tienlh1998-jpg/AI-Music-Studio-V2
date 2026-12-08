@@ -1046,22 +1046,40 @@ def create_app(
         p = pm.get(project_id)
         v = p.get_version(req.audio_version_id)
         audio_p = p.path(v["relative_path"])
-        asr = run_asr_subprocess(
-            audio_p, model=req.asr_model, language=req.language,
-            threads=int(settings.get("cpu_threads", 8)),
-        )
+        try:
+            asr = run_asr_subprocess(
+                audio_p, model=req.asr_model, language=req.language,
+                threads=int(settings.get("cpu_threads", 8)),
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Whisper ASR error: {exc}")
         segs = asr.get("segments") or []
         lines: list[dict[str, Any]] = []
         ref_lines = [ln.strip() for ln in (req.reference_lyrics or "").splitlines() if ln.strip() and not ln.strip().startswith("[")]
         if ref_lines and segs:
-            # Map user's clean Vietnamese lyrics proportionally across detected vocal span
-            t_start = float(segs[0]["start"])
-            t_end = max(t_start + 1.0, float(segs[-1]["end"]))
-            span = (t_end - t_start) / len(ref_lines)
-            for idx, txt in enumerate(ref_lines):
-                ls = round(t_start + idx * span, 2)
-                le = round(t_start + (idx + 1) * span, 2)
-                lines.append({"start": ls, "end": le, "text": txt, "words": []})
+            # Map user's clean Vietnamese lyrics across actual sung Whisper segments (skips intro/guitar solos automatically!)
+            seg_durs = [max(0.25, float(s["end"]) - float(s["start"])) for s in segs]
+            total_sung = sum(seg_durs)
+            cum = [0.0]
+            for d in seg_durs:
+                cum.append(cum[-1] + d)
+
+            def _sung_to_wall(pos: float) -> float:
+                pos = max(0.0, min(total_sung, pos))
+                for idx_s, d in enumerate(seg_durs):
+                    if pos <= cum[idx_s + 1] or idx_s == len(seg_durs) - 1:
+                        frac = (pos - cum[idx_s]) / max(d, 1e-6)
+                        return float(segs[idx_s]["start"]) + frac * (float(segs[idx_s]["end"]) - float(segs[idx_s]["start"]))
+                return float(segs[-1]["end"])
+
+            weights = [max(1, len(ln.split())) for ln in ref_lines]
+            total_w = float(sum(weights))
+            acc_w = 0.0
+            for txt, w in zip(ref_lines, weights):
+                ls = round(_sung_to_wall((acc_w / total_w) * total_sung), 2)
+                acc_w += w
+                le = round(_sung_to_wall((acc_w / total_w) * total_sung), 2)
+                lines.append({"start": ls, "end": max(ls + 0.5, le), "text": txt, "words": []})
         else:
             for s in segs:
                 lines.append({

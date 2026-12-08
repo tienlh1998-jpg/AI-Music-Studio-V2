@@ -14,10 +14,21 @@ def main() -> int:
     ap.add_argument("--threads", type=int, default=8)
     args = ap.parse_args()
 
+    import numpy as np
+    import soundfile as sf
     from faster_whisper import WhisperModel
 
+    # Decode via soundfile (bypasses PyAV >=14 metadata_errors incompatibility) and resample to 16kHz mono float32
+    y, sr = sf.read(args.input, dtype="float32", always_2d=True)
+    mono = np.mean(y, axis=1)
+    if sr != 16000:
+        n_out = max(1, int(round(len(mono) * 16000.0 / sr)))
+        x_old = np.linspace(0.0, 1.0, len(mono), endpoint=False)
+        x_new = np.linspace(0.0, 1.0, n_out, endpoint=False)
+        mono = np.interp(x_new, x_old, mono).astype(np.float32)
+
     model = WhisperModel(args.model, device="cpu", compute_type="int8", cpu_threads=max(1, args.threads))
-    segments, info = model.transcribe(args.input, language=args.language, word_timestamps=True, vad_filter=True)
+    segments, info = model.transcribe(mono, language=args.language, word_timestamps=True, vad_filter=True)
     words = []
     segs_out = []
     full_text = []
