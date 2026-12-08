@@ -83,6 +83,11 @@ class ArrangeMidiReq(BaseModel):
     follow_energy: bool = True
     suno_style_hint: str = ""
     create_preview_wav: bool = True
+    keys_program: int | None = None
+    guitar_program: int | None = None
+    bass_program: int | None = None
+    drums_enabled: bool = True
+    soundfont: str | None = None
 
 
 class KaraokeSyncReq(BaseModel):
@@ -530,6 +535,19 @@ def create_app(
             params={"project_id": project_id, "audio_version_id": version_id},
         )
 
+    @app.get("/instruments/catalog", dependencies=[Depends(require_auth)])
+    def get_instrument_catalog() -> dict[str, Any]:
+        from engines.composition.soundfont_renderer import INSTRUMENT_CATALOG, find_fluidsynth_exe, list_soundfonts
+
+        exe = find_fluidsynth_exe()
+        sfs = list_soundfonts()
+        return {
+            "fluidsynth_ready": exe is not None and len(sfs) > 0,
+            "fluidsynth_exe": str(exe) if exe else None,
+            "soundfonts": sfs,
+            "catalog": INSTRUMENT_CATALOG,
+        }
+
     @app.post("/projects/{project_id}/versions/{version_id}/arrange-midi", status_code=201, dependencies=[Depends(require_auth)])
     def arrange_midi(project_id: str, version_id: str, req: ArrangeMidiReq) -> dict[str, Any]:
         from engines.composition.arranger import generate_arrangement_midi
@@ -547,17 +565,23 @@ def create_app(
                 hint = str(prompts[0].get("text") or "")
         fname = f"{v['id']}_arrangement_{req.style}.mid"
         dest_mid = p.path(f"exports/{fname}")
-        prev_wav = p.derived_path(f"{v['id']}_arrangement_{req.style}_preview.wav") if req.create_preview_wav else None
+        prev_wav = p.derived_path(f"{v['id']}_arrangement_{req.style}_studio.wav") if req.create_preview_wav else None
         res = generate_arrangement_midi(
             an["data"], dest_mid, style=req.style, preview_wav=prev_wav,
             suno_style_hint=hint, follow_energy=req.follow_energy,
+            keys_program=req.keys_program,
+            guitar_program=req.guitar_program,
+            bass_program=req.bass_program,
+            drums_enabled=req.drums_enabled,
+            soundfont=req.soundfont,
         )
         res["download_url"] = f"/projects/{project_id}/exports/{fname}"
         if prev_wav and prev_wav.exists():
+            sf_tag = "sf2" if (res.get("soundfont_render") or {}).get("used_soundfont") else "synth"
             pv = p.add_derived_version(
                 version_id, prev_wav,
-                processing=[{"op": "smart_arranger", "style": res["style"], "follow_energy": req.follow_energy}],
-                label=f"arrange:{res['style']}",
+                processing=[{"op": "smart_arranger", "style": res["style"], "render": sf_tag, "follow_energy": req.follow_energy}],
+                label=f"beat:{res['style']}_{sf_tag}",
             )
             res["preview_version"] = pv
         return res

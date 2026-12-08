@@ -15,9 +15,10 @@ import numpy as np
 import pretty_midi
 
 from engines.composition.composer import _synth_preview_wav
+from engines.composition.soundfont_renderer import render_midi_with_soundfont
 
 ENGINE_ID = "comp.smart_arranger"
-ENGINE_VERSION = "0.2.0"
+ENGINE_VERSION = "0.3.0"
 
 ARRANGEMENT_STYLES = {
     "auto": "Tự động theo bài gốc Suno (Auto-Detect BPM/Key/Energy)",
@@ -73,6 +74,11 @@ def generate_arrangement_midi(
     preview_wav: Path | None = None,
     suno_style_hint: str = "",
     follow_energy: bool = True,
+    keys_program: int | None = None,
+    guitar_program: int | None = None,
+    bass_program: int | None = None,
+    drums_enabled: bool = True,
+    soundfont: str | None = None,
 ) -> dict[str, Any]:
     """Build a 4-track studio MIDI backing arrangement locked to the song's real chords, BPM & dynamics."""
     requested_style = style if style in ARRANGEMENT_STYLES else "auto"
@@ -102,9 +108,12 @@ def generate_arrangement_midi(
         norm_rms = np.array([], dtype=np.float64)
 
     pm = pretty_midi.PrettyMIDI(initial_tempo=effective_bpm)
-    piano = pretty_midi.Instrument(program=4 if resolved_style == "rnb_rhodes" else 0, name="Keys_Piano")
-    guitar = pretty_midi.Instrument(program=25, name="Acoustic_Guitar")
-    bass = pretty_midi.Instrument(program=33, name="Electric_Bass")
+    k_prog = int(keys_program) if keys_program is not None else (4 if resolved_style == "rnb_rhodes" else 0)
+    g_prog = int(guitar_program) if guitar_program is not None else 25
+    b_prog = int(bass_program) if bass_program is not None else 33
+    piano = pretty_midi.Instrument(program=max(0, min(127, k_prog)), name="Keys_Piano")
+    guitar = pretty_midi.Instrument(program=max(0, min(127, g_prog)), name="Acoustic_Guitar")
+    bass = pretty_midi.Instrument(program=max(0, min(127, b_prog)), name="Electric_Bass")
     drums = pretty_midi.Instrument(program=0, is_drum=True, name="Studio_Drums")
 
     total_end = max(float(c["end"]) for c in chords)
@@ -182,7 +191,7 @@ def generate_arrangement_midi(
     t = 0.0
     step_idx = 0
     step_s = spb / 2.0
-    while t < total_end - 0.05:
+    while drums_enabled and t < total_end - 0.05:
         e_lvl = _energy_level_at(t, rms_times, norm_rms) if follow_energy else 0.72
         pos8 = step_idx % 8
         # Soft intro/outro: drums rest completely when energy < 0.34
@@ -214,10 +223,13 @@ def generate_arrangement_midi(
     dest_mid.parent.mkdir(parents=True, exist_ok=True)
     pm.write(str(dest_mid))
 
+    render_info: dict[str, Any] = {"used_soundfont": False}
     if preview_wav is not None:
-        pm_harm = pretty_midi.PrettyMIDI(initial_tempo=effective_bpm)
-        pm_harm.instruments.extend([piano, guitar, bass])
-        _synth_preview_wav(pm_harm, preview_wav)
+        render_info = render_midi_with_soundfont(dest_mid, preview_wav, soundfont_name=soundfont)
+        if not render_info.get("used_soundfont"):
+            pm_harm = pretty_midi.PrettyMIDI(initial_tempo=effective_bpm)
+            pm_harm.instruments.extend([piano, guitar, bass])
+            _synth_preview_wav(pm_harm, preview_wav)
 
     return {
         "engine_id": ENGINE_ID,
@@ -230,6 +242,13 @@ def generate_arrangement_midi(
         "midi_path": str(dest_mid),
         "filename": dest_mid.name,
         "preview_wav_path": str(preview_wav) if preview_wav else None,
+        "soundfont_render": render_info,
+        "instruments": {
+            "keys_program": k_prog,
+            "guitar_program": g_prog,
+            "bass_program": b_prog,
+            "drums_enabled": drums_enabled,
+        },
         "tracks": {
             "Keys_Piano": len(piano.notes),
             "Acoustic_Guitar": len(guitar.notes),

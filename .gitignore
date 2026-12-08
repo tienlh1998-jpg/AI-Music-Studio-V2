@@ -30,9 +30,10 @@ data/
 tmp/
 .ams_tmp/
 
-# Generated audio fixtures, media, exports, model weights
+# Generated audio fixtures, media, exports, model weights, external tools
 tests/fixtures/generated/
 models/
+tools/
 *.wav
 *.mp3
 *.flac

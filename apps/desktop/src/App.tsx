@@ -49,6 +49,12 @@ export function App() {
 
   const [arrangeStyle, setArrangeStyle] = useState("auto");
   const [followEnergy, setFollowEnergy] = useState(true);
+  const [instCatalog, setInstCatalog] = useState<any | null>(null);
+  const [keysProg, setKeysProg] = useState<number>(0);
+  const [guitarProg, setGuitarProg] = useState<number>(25);
+  const [bassProg, setBassProg] = useState<number>(33);
+  const [drumsEnabled, setDrumsEnabled] = useState<boolean>(true);
+  const [arranging, setArranging] = useState(false);
   const [arrangeResult, setArrangeResult] = useState<any | null>(null);
   const [polyMidiMsg, setPolyMidiMsg] = useState<string | null>(null);
   const [reaperResult, setReaperResult] = useState<any | null>(null);
@@ -121,13 +127,14 @@ export function App() {
 
   const refreshAll = async (client: ApiClient) => {
     try {
-      const [capsRes, setRes, projRes, engRes, jobRes, provRes] = await Promise.all([
+      const [capsRes, setRes, projRes, engRes, jobRes, provRes, instRes] = await Promise.all([
         client.get<Record<string, unknown>>("/system/capabilities"),
         client.get<Record<string, unknown>>("/settings"),
         client.get<any[]>("/projects"),
         client.get<any[]>("/engines"),
         client.get<any[]>("/jobs?limit=20"),
         client.get<{ providers: any[]; configured_keys_masked: Record<string, string> }>("/ai/providers"),
+        client.get<any>("/instruments/catalog").catch(() => null),
       ]);
       setCaps(capsRes);
       setSettings(setRes);
@@ -136,6 +143,7 @@ export function App() {
       setJobs(jobRes);
       setAiProviders(provRes.providers || []);
       setMaskedKeys(provRes.configured_keys_masked || {});
+      if (instRes) setInstCatalog(instRes);
       if (setRes.language === "vi" || setRes.language === "en") setLang(setRes.language);
       if (setRes.ai_provider) setSelectedProvider(String(setRes.ai_provider));
       if (setRes.ai_model) setSelectedModel(String(setRes.ai_model));
@@ -267,14 +275,22 @@ export function App() {
 
   const handleArrangeMidi = async () => {
     if (!api || !activeProject || !activeVersion) return;
+    setArranging(true);
     try {
       const res = await api.post<any>(`/projects/${activeProject.id}/versions/${activeVersion.id}/arrange-midi`, {
-        style: arrangeStyle, follow_energy: followEnergy, create_preview_wav: true,
+        style: arrangeStyle,
+        follow_energy: followEnergy,
+        create_preview_wav: true,
+        keys_program: keysProg,
+        guitar_program: guitarProg,
+        bass_program: bassProg,
+        drums_enabled: drumsEnabled,
       });
       setArrangeResult(res);
       await openProject(activeProject.id);
       setError(null);
     } catch (e: any) { setError(e.message); }
+    finally { setArranging(false); }
   };
 
   const handleExportReaper = async () => {
@@ -717,11 +733,62 @@ export function App() {
           {nav === "arrange" && (
             <>
               <div className="card">
-                <h3 style={{ marginTop: 0 }}>{L("Phối lại Nhạc cụ Sạch 100% trên Máy tính (Không cần đàn thật)", "Studio MIDI Re-Arrangement (Zero AI Artifacts)")}</h3>
-                <p className="muted">
-                  {L("Tạo khung nhạc nền MIDI sạch gồm 4 track (Piano, Acoustic Guitar, Electric Bass, Drums) khớp đúng hợp âm & BPM của bài Suno, kèm bản nghe thử ngay lập tức.",
-                     "Generate clean 4-track MIDI backing (Piano, Guitar, Bass, Drums) locked to your song's real Chords & BPM, plus instant audio preview.")}
+                <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                  <h3 style={{ margin: 0 }}>{L("Phối lại Nhạc cụ Sạch 100% trên Máy tính (Tích hợp Nhạc cụ Ảo)", "Studio Virtual Instrument Re-Arrangement")}</h3>
+                  {instCatalog?.fluidsynth_ready ? (
+                    <span className="badge ok">
+                      SoundFont Studio: {instCatalog.soundfonts?.[0]?.filename} ({instCatalog.soundfonts?.[0]?.size_mb} MB)
+                    </span>
+                  ) : (
+                    <span className="badge warn">Fallback Synth</span>
+                  )}
+                </div>
+                <p className="muted" style={{ marginTop: 4 }}>
+                  {L("Chọn dàn nhạc cụ ảo bạn muốn (Piano, Strings, Guitar thùng/điện/Rock, Bass, Trống phòng thu) → AMS V2 tự viết MIDI khớp hợp âm & xuất thẳng file Beat nhạc cụ thật để hát đè ở Tab 4 hoặc mở REAPER.",
+                     "Pick your virtual studio instruments (Piano, Strings, Acoustic/Rock Guitar, Bass, Studio Drums) to render a real-instrument backing WAV + MIDI.")}
                 </p>
+
+                {/* VIRTUAL INSTRUMENT RACK */}
+                <div className="grid-2" style={{ gap: 8, marginBottom: 10 }}>
+                  <div>
+                    <div className="muted" style={{ fontSize: 11, marginBottom: 2 }}>{L("Nhạc cụ Phím / Dàn dây (Keys):", "Keys / Strings:")}</div>
+                    <select value={keysProg} onChange={(e) => setKeysProg(Number(e.target.value))} style={{ width: "100%" }}>
+                      {(instCatalog?.catalog?.keys || [
+                        { program: 0, vi: "Grand Piano (Cổ điển/Ballad)" },
+                        { program: 4, vi: "Rhodes Electric Piano" },
+                        { program: 48, vi: "Dàn Dây Strings" },
+                      ]).map((it: any) => <option key={it.program} value={it.program}>{lang === "vi" ? it.vi : it.name}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <div className="muted" style={{ fontSize: 11, marginBottom: 2 }}>{L("Nhạc cụ Guitar (Acoustic / Rock):", "Guitar:")}</div>
+                    <select value={guitarProg} onChange={(e) => setGuitarProg(Number(e.target.value))} style={{ width: "100%" }}>
+                      {(instCatalog?.catalog?.guitar || [
+                        { program: 25, vi: "Guitar Thùng Dây Sắt" },
+                        { program: 24, vi: "Guitar Cổ Điển Nylon" },
+                        { program: 29, vi: "Guitar Điện Rock (Overdrive)" },
+                      ]).map((it: any) => <option key={it.program} value={it.program}>{lang === "vi" ? it.vi : it.name}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <div className="muted" style={{ fontSize: 11, marginBottom: 2 }}>{L("Nhạc cụ Bass:", "Bass:")}</div>
+                    <select value={bassProg} onChange={(e) => setBassProg(Number(e.target.value))} style={{ width: "100%" }}>
+                      {(instCatalog?.catalog?.bass || [
+                        { program: 33, vi: "Bass Điện Ngón" },
+                        { program: 34, vi: "Bass Điện Rock (Pick)" },
+                        { program: 32, vi: "Bass Thùng (Upright)" },
+                      ]).map((it: any) => <option key={it.program} value={it.program}>{lang === "vi" ? it.vi : it.name}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <div className="muted" style={{ fontSize: 11, marginBottom: 2 }}>{L("Bộ Trống Phòng Thu (Studio Drums):", "Studio Drums:")}</div>
+                    <select value={drumsEnabled ? "on" : "off"} onChange={(e) => setDrumsEnabled(e.target.value === "on")} style={{ width: "100%" }}>
+                      <option value="on">{L("Bật Trống Phòng Thu (Tự bung ở điệp khúc)", "Studio Drum Kit ON")}</option>
+                      <option value="off">{L("Tắt Trống (Chỉ chơi Acoustic Mộc)", "Drums OFF (Unplugged)")}</option>
+                    </select>
+                  </div>
+                </div>
+
                 <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
                   <select value={arrangeStyle} onChange={(e) => setArrangeStyle(e.target.value)}>
                     <option value="auto">{L("★ Tự động theo bản gốc Suno (Auto-Detect)", "★ Auto-Detect from Original Suno")}</option>
@@ -734,8 +801,8 @@ export function App() {
                     <input type="checkbox" checked={followEnergy} onChange={(e) => setFollowEnergy(e.target.checked)} />
                     <span>{L("Bám cao trào bản gốc (Intro/Verse êm → Chorus bung)", "Follow original dynamics (Soft Verse → Full Chorus)")}</span>
                   </label>
-                  <button className="btn primary" disabled={!activeProject || !activeVersion} onClick={handleArrangeMidi}>
-                    {L("Tạo Bản Phối MIDI 4-Track", "Generate 4-Track MIDI Arrangement")}
+                  <button className="btn primary" disabled={!activeProject || !activeVersion || arranging} onClick={handleArrangeMidi}>
+                    {arranging ? L("Đang render nhạc cụ thật...", "Rendering studio instruments...") : L("Tạo Bản Phối & Xuất Beat Nhạc Cụ Thật", "Generate MIDI & Real-Instrument Beat")}
                   </button>
                   <button className="btn" disabled={!activeProject || !activeVersion || !!activeJob}
                     onClick={() => submitJob(`/projects/${activeProject.id}/versions/${activeVersion.id}/transcribe-midi`, {})}>
