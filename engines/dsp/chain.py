@@ -19,6 +19,27 @@ ENGINE_ID = "dsp.scipy_chain"
 ENGINE_VERSION = "0.1.0"
 
 PRESETS: dict[str, list[dict[str, Any]]] = {
+    "suno_de_artifact_warm_-14": [
+        {"processor": "highpass", "params": {"freq_hz": 32.0}},
+        {"processor": "lowpass", "params": {"freq_hz": 16200.0}},
+        {"processor": "eq_peak", "params": {"freq_hz": 280.0, "gain_db": -1.6, "q": 1.3}},
+        {"processor": "eq_peak", "params": {"freq_hz": 3100.0, "gain_db": 0.9, "q": 1.0}},
+        {"processor": "de_harsh", "params": {"amount": 0.55}},
+        {"processor": "tape_warmth", "params": {"drive": 1.25, "mix": 0.25}},
+        {"processor": "compressor", "params": {"threshold_db": -18.0, "ratio": 1.9, "makeup_db": 0.8}},
+        {"processor": "loudness_normalize", "params": {"target_lufs": -14.0}},
+        {"processor": "true_peak_limiter", "params": {"ceiling_dbfs": -1.0}},
+    ],
+    "suno_de_artifact_ballad_-16": [
+        {"processor": "highpass", "params": {"freq_hz": 30.0}},
+        {"processor": "lowpass", "params": {"freq_hz": 16500.0}},
+        {"processor": "eq_peak", "params": {"freq_hz": 270.0, "gain_db": -1.4, "q": 1.2}},
+        {"processor": "de_harsh", "params": {"amount": 0.5}},
+        {"processor": "tape_warmth", "params": {"drive": 1.2, "mix": 0.22}},
+        {"processor": "compressor", "params": {"threshold_db": -20.0, "ratio": 1.6, "makeup_db": 0.5}},
+        {"processor": "loudness_normalize", "params": {"target_lufs": -16.0}},
+        {"processor": "true_peak_limiter", "params": {"ceiling_dbfs": -1.0}},
+    ],
     "streaming_balanced_-14": [
         {"processor": "highpass", "params": {"freq_hz": 30.0}},
         {"processor": "eq_peak", "params": {"freq_hz": 250.0, "gain_db": -1.0, "q": 1.2}},
@@ -146,6 +167,37 @@ def _apply_true_peak_limiter(y: np.ndarray, ceiling_dbfs: float = -1.0) -> np.nd
     return out
 
 
+def _apply_de_harsh(y: np.ndarray, sr: int, amount: float = 0.5) -> np.ndarray:
+    """Dynamic high-mid de-harsher targeting 6.0-10.5kHz metallic AI artifacts."""
+    amount = max(0.0, min(1.0, float(amount)))
+    if amount <= 0.01 or sr < 24000:
+        return y
+    sos = butter(4, [6000.0, min(10500.0, sr * 0.44)], btype="band", fs=sr, output="sos")
+    band = sosfilt(sos, y, axis=0)
+    env = np.max(np.abs(band), axis=1)
+    hop = max(1, int(sr * 0.005))
+    n_blocks = int(np.ceil(len(env) / hop))
+    duck = np.ones(n_blocks, dtype=np.float64)
+    thresh_db = -28.0
+    max_cut_db = -6.0 * amount
+    for i in range(n_blocks):
+        seg = env[i * hop:(i + 1) * hop]
+        db = 20.0 * np.log10(max(float(np.sqrt(np.mean(seg ** 2))) if len(seg) else 0.0, 1e-9))
+        if db > thresh_db:
+            over = min(1.0, (db - thresh_db) / 14.0)
+            duck[i] = float(10.0 ** ((max_cut_db * over) / 20.0))
+    gain = np.repeat(duck, hop)[:len(y)]
+    return (y - band) + band * gain[:, None]
+
+
+def _apply_tape_warmth(y: np.ndarray, drive: float = 1.25, mix: float = 0.25) -> np.ndarray:
+    """Subtle analog tape soft-saturation to smooth cold digital transients."""
+    drive = max(1.0, min(2.5, float(drive)))
+    mix = max(0.0, min(0.6, float(mix)))
+    sat = np.tanh(y * drive) / np.tanh(drive)
+    return y * (1.0 - mix) + sat * mix
+
+
 def apply_step(y: np.ndarray, sr: int, step: dict[str, Any]) -> np.ndarray:
     if step.get("bypass"):
         return y
@@ -184,6 +236,10 @@ def apply_step(y: np.ndarray, sr: int, step: dict[str, Any]) -> np.ndarray:
             if np.isfinite(cur):
                 return pyln.normalize.loudness(y, cur, target)
         return y
+    if proc == "de_harsh":
+        return _apply_de_harsh(y, sr, amount=float(p.get("amount", 0.5)))
+    if proc == "tape_warmth":
+        return _apply_tape_warmth(y, drive=float(p.get("drive", 1.25)), mix=float(p.get("mix", 0.25)))
     if proc == "true_peak_limiter":
         return _apply_true_peak_limiter(y, ceiling_dbfs=float(p.get("ceiling_dbfs", -1.0)))
     raise ValueError(f"Unknown DSP processor: {proc}")

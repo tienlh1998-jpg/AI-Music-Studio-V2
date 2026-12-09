@@ -8,9 +8,8 @@ type NavKey =
   | "analysis"
   | "stems"
   | "vocal"
-  | "arrange"
-  | "suno"
   | "mix_master"
+  | "suno"
   | "settings";
 
 const WORKFLOW_TABS: { key: NavKey; vi: string; en: string }[] = [
@@ -18,10 +17,9 @@ const WORKFLOW_TABS: { key: NavKey; vi: string; en: string }[] = [
   { key: "analysis", vi: "2. Phân tích & Nhạc lý", en: "2. Analysis & Theory" },
   { key: "stems", vi: "3. Tách Stem (AI)", en: "3. Stem Separation" },
   { key: "vocal", vi: "4. Thu âm & Studio Vocal", en: "4. Record & Vocal Studio" },
-  { key: "arrange", vi: "5. Phối khí & REAPER", en: "5. Arrange & REAPER" },
+  { key: "mix_master", vi: "5. Khử AI, Sửa & Master", en: "5. De-Artifact, Mix & Master" },
   { key: "suno", vi: "6. Suno & So sánh A/B", en: "6. Suno & A/B Lab" },
-  { key: "mix_master", vi: "7. Sửa, Mix & Master", en: "7. Repair, Mix & Master" },
-  { key: "settings", vi: "8. Cài đặt & AI Models", en: "8. Settings & AI" },
+  { key: "settings", vi: "7. Cài đặt & AI Models", en: "7. Settings & AI" },
 ];
 
 export function App() {
@@ -47,16 +45,6 @@ export function App() {
   const [stemReport, setStemReport] = useState<any | null>(null);
   const [sepEngine, setSepEngine] = useState<"roformer" | "demucs">("roformer");
 
-  const [arrangeStyle, setArrangeStyle] = useState("auto");
-  const [followEnergy, setFollowEnergy] = useState(true);
-  const [instCatalog, setInstCatalog] = useState<any | null>(null);
-  const [keysProg, setKeysProg] = useState<number>(0);
-  const [guitarProg, setGuitarProg] = useState<number>(25);
-  const [bassProg, setBassProg] = useState<number>(33);
-  const [drumsEnabled, setDrumsEnabled] = useState<boolean>(true);
-  const [arranging, setArranging] = useState(false);
-  const [arrangeResult, setArrangeResult] = useState<any | null>(null);
-  const [polyMidiMsg, setPolyMidiMsg] = useState<string | null>(null);
   const [reaperResult, setReaperResult] = useState<any | null>(null);
 
   const [comparison, setComparison] = useState<any | null>(null);
@@ -70,7 +58,7 @@ export function App() {
 
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(30);
-  const [masterPreset, setMasterPreset] = useState("streaming_balanced_-14");
+  const [masterPreset, setMasterPreset] = useState("suno_de_artifact_warm_-14");
   const [dspReport, setDspReport] = useState<any | null>(null);
   const [repairMsg, setRepairMsg] = useState<string | null>(null);
 
@@ -127,14 +115,13 @@ export function App() {
 
   const refreshAll = async (client: ApiClient) => {
     try {
-      const [capsRes, setRes, projRes, engRes, jobRes, provRes, instRes] = await Promise.all([
+      const [capsRes, setRes, projRes, engRes, jobRes, provRes] = await Promise.all([
         client.get<Record<string, unknown>>("/system/capabilities"),
         client.get<Record<string, unknown>>("/settings"),
         client.get<any[]>("/projects"),
         client.get<any[]>("/engines"),
         client.get<any[]>("/jobs?limit=20"),
         client.get<{ providers: any[]; configured_keys_masked: Record<string, string> }>("/ai/providers"),
-        client.get<any>("/instruments/catalog").catch(() => null),
       ]);
       setCaps(capsRes);
       setSettings(setRes);
@@ -143,7 +130,6 @@ export function App() {
       setJobs(jobRes);
       setAiProviders(provRes.providers || []);
       setMaskedKeys(provRes.configured_keys_masked || {});
-      if (instRes) setInstCatalog(instRes);
       if (setRes.language === "vi" || setRes.language === "en") setLang(setRes.language);
       if (setRes.ai_provider) setSelectedProvider(String(setRes.ai_provider));
       if (setRes.ai_model) setSelectedModel(String(setRes.ai_model));
@@ -172,7 +158,7 @@ export function App() {
         if (!stillActive && activeProject) {
           const finishedBp = latest.find((j) => j.kind === "transcription.basic_pitch" && j.status === "succeeded");
           if (finishedBp?.result?.filename) {
-            setPolyMidiMsg(`Polyphonic MIDI: ${finishedBp.result.filename} (${finishedBp.result.notes_count} notes)`);
+            setRepairMsg(`Polyphonic MIDI: ${finishedBp.result.filename} (${finishedBp.result.notes_count} notes)`);
           }
           await openProject(activeProject.id);
         }
@@ -271,26 +257,6 @@ export function App() {
       setMidiExportMsg(`Exported ${res.filename} (${res.tracks} tracks, ${res.chord_events} chords)`);
       window.open(`${api.cfg.apiUrl}${res.download_url}?token=${encodeURIComponent(api.cfg.apiToken)}`, "_blank");
     } catch (e: any) { setError(e.message); }
-  };
-
-  const handleArrangeMidi = async () => {
-    if (!api || !activeProject || !activeVersion) return;
-    setArranging(true);
-    try {
-      const res = await api.post<any>(`/projects/${activeProject.id}/versions/${activeVersion.id}/arrange-midi`, {
-        style: arrangeStyle,
-        follow_energy: followEnergy,
-        create_preview_wav: true,
-        keys_program: keysProg,
-        guitar_program: guitarProg,
-        bass_program: bassProg,
-        drums_enabled: drumsEnabled,
-      });
-      setArrangeResult(res);
-      await openProject(activeProject.id);
-      setError(null);
-    } catch (e: any) { setError(e.message); }
-    finally { setArranging(false); }
   };
 
   const handleExportReaper = async () => {
@@ -729,153 +695,6 @@ export function App() {
             </>
           )}
 
-          {/* 5. SMART MIDI ARRANGER, BASIC PITCH & REAPER STUDIO */}
-          {nav === "arrange" && (
-            <>
-              <div className="card">
-                <div className="row" style={{ justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                  <h3 style={{ margin: 0 }}>{L("Phối lại Nhạc cụ Sạch 100% trên Máy tính (Tích hợp Nhạc cụ Ảo)", "Studio Virtual Instrument Re-Arrangement")}</h3>
-                  {instCatalog?.fluidsynth_ready ? (
-                    <span className="badge ok">
-                      SoundFont Studio: {instCatalog.soundfonts?.[0]?.filename} ({instCatalog.soundfonts?.[0]?.size_mb} MB)
-                    </span>
-                  ) : (
-                    <span className="badge warn">Fallback Synth</span>
-                  )}
-                </div>
-                <p className="muted" style={{ marginTop: 4 }}>
-                  {L("Chọn dàn nhạc cụ ảo bạn muốn (Piano, Strings, Guitar thùng/điện/Rock, Bass, Trống phòng thu) → AMS V2 tự viết MIDI khớp hợp âm & xuất thẳng file Beat nhạc cụ thật để hát đè ở Tab 4 hoặc mở REAPER.",
-                     "Pick your virtual studio instruments (Piano, Strings, Acoustic/Rock Guitar, Bass, Studio Drums) to render a real-instrument backing WAV + MIDI.")}
-                </p>
-
-                {/* VIRTUAL INSTRUMENT RACK */}
-                <div className="grid-2" style={{ gap: 8, marginBottom: 10 }}>
-                  <div>
-                    <div className="muted" style={{ fontSize: 11, marginBottom: 2 }}>{L("Nhạc cụ Phím / Dàn dây (Keys):", "Keys / Strings:")}</div>
-                    <select value={keysProg} onChange={(e) => setKeysProg(Number(e.target.value))} style={{ width: "100%" }}>
-                      {(instCatalog?.catalog?.keys || [
-                        { program: 0, vi: "Grand Piano (Cổ điển/Ballad)" },
-                        { program: 4, vi: "Rhodes Electric Piano" },
-                        { program: 48, vi: "Dàn Dây Strings" },
-                      ]).map((it: any) => <option key={it.program} value={it.program}>{lang === "vi" ? it.vi : it.name}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <div className="muted" style={{ fontSize: 11, marginBottom: 2 }}>{L("Nhạc cụ Guitar (Acoustic / Rock):", "Guitar:")}</div>
-                    <select value={guitarProg} onChange={(e) => setGuitarProg(Number(e.target.value))} style={{ width: "100%" }}>
-                      {(instCatalog?.catalog?.guitar || [
-                        { program: 25, vi: "Guitar Thùng Dây Sắt" },
-                        { program: 24, vi: "Guitar Cổ Điển Nylon" },
-                        { program: 29, vi: "Guitar Điện Rock (Overdrive)" },
-                      ]).map((it: any) => <option key={it.program} value={it.program}>{lang === "vi" ? it.vi : it.name}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <div className="muted" style={{ fontSize: 11, marginBottom: 2 }}>{L("Nhạc cụ Bass:", "Bass:")}</div>
-                    <select value={bassProg} onChange={(e) => setBassProg(Number(e.target.value))} style={{ width: "100%" }}>
-                      {(instCatalog?.catalog?.bass || [
-                        { program: 33, vi: "Bass Điện Ngón" },
-                        { program: 34, vi: "Bass Điện Rock (Pick)" },
-                        { program: 32, vi: "Bass Thùng (Upright)" },
-                      ]).map((it: any) => <option key={it.program} value={it.program}>{lang === "vi" ? it.vi : it.name}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <div className="muted" style={{ fontSize: 11, marginBottom: 2 }}>{L("Bộ Trống Phòng Thu (Studio Drums):", "Studio Drums:")}</div>
-                    <select value={drumsEnabled ? "on" : "off"} onChange={(e) => setDrumsEnabled(e.target.value === "on")} style={{ width: "100%" }}>
-                      <option value="on">{L("Bật Trống Phòng Thu (Tự bung ở điệp khúc)", "Studio Drum Kit ON")}</option>
-                      <option value="off">{L("Tắt Trống (Chỉ chơi Acoustic Mộc)", "Drums OFF (Unplugged)")}</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
-                  <select value={arrangeStyle} onChange={(e) => setArrangeStyle(e.target.value)}>
-                    <option value="auto">{L("★ Tự động theo bản gốc Suno (Auto-Detect)", "★ Auto-Detect from Original Suno")}</option>
-                    <option value="ballad_piano_arpeggio">Ballad Piano Arpeggio + Soft Guitar</option>
-                    <option value="acoustic_guitar_strum">Acoustic Guitar Strumming + Pad</option>
-                    <option value="pop_groove">Pop Keys + Tight Bass + Pop Drums</option>
-                    <option value="rnb_rhodes">R&amp;B Rhodes + Sub Bass + Rimshot</option>
-                  </select>
-                  <label className="row" style={{ fontSize: 12 }}>
-                    <input type="checkbox" checked={followEnergy} onChange={(e) => setFollowEnergy(e.target.checked)} />
-                    <span>{L("Bám cao trào bản gốc (Intro/Verse êm → Chorus bung)", "Follow original dynamics (Soft Verse → Full Chorus)")}</span>
-                  </label>
-                  <button className="btn primary" disabled={!activeProject || !activeVersion || arranging} onClick={handleArrangeMidi}>
-                    {arranging ? L("Đang render nhạc cụ thật...", "Rendering studio instruments...") : L("Tạo Bản Phối & Xuất Beat Nhạc Cụ Thật", "Generate MIDI & Real-Instrument Beat")}
-                  </button>
-                  <button className="btn" disabled={!activeProject || !activeVersion || !!activeJob}
-                    onClick={() => submitJob(`/projects/${activeProject.id}/versions/${activeVersion.id}/transcribe-midi`, {})}>
-                    {L("Chuyển Audio → MIDI Đa âm (Basic Pitch ONNX)", "Polyphonic Audio-to-MIDI (Basic Pitch)")}
-                  </button>
-                </div>
-                {polyMidiMsg && <div style={{ color: "var(--ok)", marginTop: 8 }}>{polyMidiMsg}</div>}
-                {arrangeResult && (
-                  <div className="card" style={{ marginTop: 10, borderColor: "var(--ok)" }}>
-                    <div className="row" style={{ justifyContent: "space-between" }}>
-                      <strong>{arrangeResult.filename} ({arrangeResult.bpm} BPM • {arrangeResult.style})</strong>
-                      <div className="row">
-                        {arrangeResult.preview_version && (
-                          <button className="btn primary" onClick={() => playVersionNow(arrangeResult.preview_version)}>▶ Nghe bản phối thử</button>
-                        )}
-                        <a className="btn" href={`${api?.cfg.apiUrl}${arrangeResult.download_url}?token=${encodeURIComponent(api?.cfg.apiToken || "")}`} download style={{ textDecoration: "none" }}>
-                          ⬇ Tải MIDI
-                        </a>
-                      </div>
-                    </div>
-                    {arrangeResult.style_reason && (
-                      <div style={{ color: "var(--accent)", fontSize: 12, marginTop: 4 }}>{arrangeResult.style_reason}</div>
-                    )}
-                    <div className="muted" style={{ marginTop: 4 }}>
-                      Tracks: Piano ({arrangeResult.tracks?.Keys_Piano}), Guitar ({arrangeResult.tracks?.Acoustic_Guitar}), Bass ({arrangeResult.tracks?.Electric_Bass}), Drums ({arrangeResult.tracks?.Studio_Drums})
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="card">
-                <div className="row" style={{ justifyContent: "space-between" }}>
-                  <div>
-                    <h3 style={{ margin: 0 }}>{L("Xuất Dự án Studio sang REAPER (.rpp)", "Export Full Studio Project to REAPER (.rpp)")}</h3>
-                    <div className="muted" style={{ marginTop: 4 }}>
-                      {L("Tự động đóng gói: Track Vocal sạch + Toàn bộ các Track MIDI (Phối khí + Đa âm) + Tempo Map + Marker Bác sĩ Nhạc lý.",
-                         "Bundles Clean Vocal Audio + All MIDI Tracks + Tempo Map + Music Theory Markers in one .rpp file.")}
-                    </div>
-                  </div>
-                  <div className="row">
-                    <button className="btn primary" disabled={!activeProject} onClick={handleOpenReaper}>
-                      {L("Mở thẳng trong REAPER", "Open Directly in REAPER")}
-                    </button>
-                    <button className="btn" disabled={!activeProject} onClick={handleExportReaper}>
-                      {L("Chỉ xuất file .rpp", "Export .rpp Only")}
-                    </button>
-                  </div>
-                </div>
-                {reaperResult && (
-                  <div className="card" style={{ marginTop: 10, borderColor: "var(--ok)" }}>
-                    <div className="row" style={{ justifyContent: "space-between" }}>
-                      <span>
-                        <strong>{reaperResult.filename}</strong> — {reaperResult.tracks} audio tracks, {reaperResult.midi_tracks} MIDI tracks, {reaperResult.markers} markers
-                        {reaperResult.launched && <span className="badge ok" style={{ marginLeft: 8 }}>{L("Đã mở REAPER!", "Launched REAPER!")}</span>}
-                      </span>
-                      <a className="btn" href={`${api?.cfg.apiUrl}${reaperResult.download_url}?token=${encodeURIComponent(api?.cfg.apiToken || "")}`} download style={{ textDecoration: "none" }}>
-                        ⬇ Tải file .rpp
-                      </a>
-                    </div>
-                    {reaperResult.rpp_path && (
-                      <div className="muted" style={{ fontSize: 11.5, marginTop: 6, wordBreak: "break-all" }}>
-                        {L("Đường dẫn dự án:", "Project file:")} <code>{reaperResult.rpp_path}</code>
-                      </div>
-                    )}
-                  </div>
-                )}
-                <div className="muted" style={{ marginTop: 10, fontSize: 12 }}>
-                  <strong>Gợi ý VST3 miễn phí chuẩn phòng thu gắn vào track MIDI trong REAPER:</strong> Spitfire LABS (Piano/Strings) • Ample Guitar M Lite • Ample Bass P Lite • Steven Slate Drums 5 Free (SSD5) • Vital Synth.
-                </div>
-              </div>
-            </>
-          )}
-
           {/* 6. SUNO & COMPARISON LAB */}
           {nav === "suno" && (
             <>
@@ -935,25 +754,33 @@ export function App() {
             </>
           )}
 
-          {/* 7. SURGICAL REPAIR, MIXING & MASTERING */}
+          {/* 5. SUNO DE-ARTIFACT, SURGICAL REPAIR, MASTERING & REAPER */}
           {nav === "mix_master" && (
             <>
               <div className="card">
-                <div className="row" style={{ justifyContent: "space-between", marginBottom: 10 }}>
-                  <h3 style={{ margin: 0 }}>{L("Sửa lỗi Stem, Mixing & Mastering (Permissive DSP)", "Surgical Repair, Mixing & Mastering")}</h3>
-                  <div className="row">
-                    <select value={masterPreset} onChange={(e) => setMasterPreset(e.target.value)}>
-                      <option value="streaming_balanced_-14">Streaming Balanced (-14 LUFS)</option>
-                      <option value="ballad_dynamic_-16">Ballad Dynamic (-16 LUFS)</option>
-                      <option value="vocal_clean_mix">Vocal Clean Mix</option>
-                    </select>
-                    <button className="btn primary" disabled={!activeProject || !activeVersion} onClick={handleRenderMaster}>
-                      {L("Master bản đang chọn", "Master Track")}
-                    </button>
-                    <button className="btn primary" disabled={!activeProject || stemsList.length === 0} onClick={handleAutoRepairRemix}>
-                      {L("Re-Mix 4 Stems + Master", "Re-Mix Stems + Master")}
-                    </button>
+                <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+                  <div>
+                    <h3 style={{ margin: 0 }}>{L("Khử Tạp Âm Suno, Làm Ấm Analog & Master (Giữ 100% Giai Điệu Gốc)", "Suno De-Artifact, Analog Warmth & Mastering")}</h3>
+                    <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>
+                      {L("Loại bỏ tiếng rít nhựa kim loại (6–10.5kHz) & xì số (>16kHz), làm ấm analog tự nhiên, sửa lỗi stem và Master chuẩn phát hành mà không làm lệch bản gốc.",
+                         "Removes metallic AI harshness (6-10.5kHz) & digital fizz (>16kHz), adds subtle analog tape warmth, repairs stems, and masters cleanly.")}
+                    </div>
                   </div>
+                </div>
+                <div className="row" style={{ flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+                  <select value={masterPreset} onChange={(e) => setMasterPreset(e.target.value)}>
+                    <option value="suno_de_artifact_warm_-14">{L("★ Khử tạp âm Suno + Làm ấm Analog (-14 LUFS)", "★ Suno De-Artifact + Analog Warmth (-14 LUFS)")}</option>
+                    <option value="suno_de_artifact_ballad_-16">{L("★ Khử tạp âm Suno + Ballad Giàu Độ Động (-16 LUFS)", "★ Suno De-Artifact Ballad Dynamic (-16 LUFS)")}</option>
+                    <option value="streaming_balanced_-14">Streaming Balanced (-14 LUFS)</option>
+                    <option value="ballad_dynamic_-16">Ballad Dynamic (-16 LUFS)</option>
+                    <option value="vocal_clean_mix">Vocal Clean Mix</option>
+                  </select>
+                  <button className="btn primary" disabled={!activeProject || !activeVersion} onClick={handleRenderMaster}>
+                    {L("Khử AI & Master bản đang chọn", "De-Artifact & Master Track")}
+                  </button>
+                  <button className="btn primary" disabled={!activeProject || stemsList.length === 0} onClick={handleAutoRepairRemix}>
+                    {L("Sửa lỗi + Re-Mix 4 Stems gốc + Master", "Repair & Re-Mix 4 Stems + Master")}
+                  </button>
                 </div>
                 {repairMsg && <div style={{ color: "var(--ok)", marginBottom: 8 }}>{repairMsg}</div>}
                 {dspReport && (
@@ -966,6 +793,44 @@ export function App() {
                       <strong>After (Derived MP3)</strong>
                       <div>LUFS: {dspReport.after?.integrated_lufs} | True Peak: {dspReport.after?.true_peak_dbtp} dBTP | Clip: {dspReport.after?.clipped_samples}</div>
                     </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="card">
+                <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                  <div>
+                    <h4 style={{ margin: 0 }}>{L("Mở Dự án trong Phòng Thu REAPER (.rpp)", "Open Project Directly in REAPER DAW (.rpp)")}</h4>
+                    <div className="muted" style={{ fontSize: 12, marginTop: 3 }}>
+                      {L("Mở toàn bộ Stem gốc + Giọng bạn tự thu + Marker lỗi nhạc lý trong REAPER để đắp thêm lớp nhạc cụ thật (Layer) hoặc chỉnh tay sâu hơn.",
+                         "Opens all stems, your vocal recordings, and Theory Doctor markers directly in REAPER for layering or detailed editing.")}
+                    </div>
+                  </div>
+                  <div className="row">
+                    <button className="btn primary" disabled={!activeProject} onClick={handleOpenReaper}>
+                      {L("Mở thẳng trong REAPER", "Open Directly in REAPER")}
+                    </button>
+                    <button className="btn" disabled={!activeProject} onClick={handleExportReaper}>
+                      {L("Chỉ xuất file .rpp", "Export .rpp")}
+                    </button>
+                  </div>
+                </div>
+                {reaperResult && (
+                  <div className="card" style={{ marginTop: 10, borderColor: "var(--ok)" }}>
+                    <div className="row" style={{ justifyContent: "space-between" }}>
+                      <span>
+                        <strong>{reaperResult.filename}</strong> — {reaperResult.tracks} audio tracks, {reaperResult.markers} markers
+                        {reaperResult.launched && <span className="badge ok" style={{ marginLeft: 8 }}>{L("Đã mở REAPER!", "Launched REAPER!")}</span>}
+                      </span>
+                      <a className="btn" href={`${api?.cfg.apiUrl}${reaperResult.download_url}?token=${encodeURIComponent(api?.cfg.apiToken || "")}`} download style={{ textDecoration: "none" }}>
+                        ⬇ Tải file .rpp
+                      </a>
+                    </div>
+                    {reaperResult.rpp_path && (
+                      <div className="muted" style={{ fontSize: 11.5, marginTop: 6, wordBreak: "break-all" }}>
+                        {L("Đường dẫn dự án:", "Project file:")} <code>{reaperResult.rpp_path}</code>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
