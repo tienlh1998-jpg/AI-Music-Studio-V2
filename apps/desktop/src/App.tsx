@@ -10,7 +10,8 @@ type NavKey =
   | "vocal"
   | "mix_master"
   | "suno"
-  | "settings";
+  | "settings"
+  | "guide";
 
 const WORKFLOW_TABS: { key: NavKey; vi: string; en: string }[] = [
   { key: "projects", vi: "1. Dự án & Media", en: "1. Projects & Media" },
@@ -20,6 +21,7 @@ const WORKFLOW_TABS: { key: NavKey; vi: string; en: string }[] = [
   { key: "mix_master", vi: "5. Khử AI, Sửa & Master", en: "5. De-Artifact, Mix & Master" },
   { key: "suno", vi: "6. Suno & So sánh A/B", en: "6. Suno & A/B Lab" },
   { key: "settings", vi: "7. Cài đặt & AI Models", en: "7. Settings & AI" },
+  { key: "guide", vi: "8. Hướng dẫn mẫu", en: "8. Quick Guide" },
 ];
 
 export function App() {
@@ -1003,6 +1005,79 @@ export function App() {
                     ))}
                   </tbody>
                 </table>
+              </div>
+            </>
+          )}
+
+          {/* 8. BUILT-IN QUICK WORKFLOW GUIDE */}
+          {nav === "guide" && (
+            <>
+              <div className="card" style={{ borderColor: "var(--accent)" }}>
+                <h3 style={{ marginTop: 0 }}>{L("Hướng dẫn Quy trình Mẫu — AMS V2 Pro", "Quick Workflow Guide — AMS V2 Pro")}</h3>
+                <p className="muted" style={{ marginBottom: 12 }}>
+                  {L("File nhạc gốc nhập vào luôn được khóa chỉ đọc (Read-only), không bao giờ bị ghi đè. Mở mục này bất cứ lúc nào bạn cần xem lại quy trình chuẩn:",
+                     "Original imported audio is always read-only. Open this guide anytime you need a quick refresher:")}
+                </p>
+
+                <div className="card" style={{ marginBottom: 10 }}>
+                  <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
+                    <strong>{L("Kịch bản 1 — Thu Giọng Hát Thật đè lên Beat Suno + Karaoke (Khuyên dùng)", "Workflow 1 — Record Your Real Vocal Over Suno Beat + Karaoke")}</strong>
+                    <button className="btn primary" onClick={() => setNav("stems")}>{L("Bắt đầu từ Tab 3 →", "Go to Tab 3 →")}</button>
+                  </div>
+                  <ol style={{ margin: "4px 0", paddingLeft: 20, lineHeight: 1.7, fontSize: 13 }}>
+                    <li><strong>Tab 1:</strong> Tạo dự án &amp; nhập file nhạc Suno gốc.</li>
+                    <li><strong>Tab 3 (Tách Stem):</strong> Chọn <code>Kim Mel-Band RoFormer</code> → bấm Tách Stem để lấy beat không lời siêu sạch (<code>no_vocals</code>) giữ nguyên 100% bản phối gốc.</li>
+                    <li><strong>Tab 4 (Thu âm &amp; Studio Vocal):</strong> Chọn nguồn bóc lời (ưu tiên <code>stem:vocals</code>), dán lời tiếng Việt chuẩn từ Suno vào ô bên dưới → bấm <strong>Tạo lời Karaoke (Whisper)</strong>.</li>
+                    <li>Đeo tai nghe → chọn <strong>Nhạc Beat nền</strong> là <code>no_vocals</code> → bấm <strong>● Bắt đầu Thu âm</strong> hát theo chữ chạy Karaoke → bấm <strong>■ Dừng &amp; Lưu</strong>.</li>
+                    <li>Kéo xuống mục <strong>Làm đẹp Giọng hát &amp; Ghép Beat</strong>: chọn chỉnh cao độ tự nhiên (<code>40–55%</code>), màu giọng (<code>Sáng phòng thu</code>), Reverb (<code>Ballad Hall</code>), bù trễ micro (<code>-60ms</code>) → bấm <strong>Làm đẹp Vocal + Ghép Beat + Master 1 Chạm</strong>.</li>
+                    <li><strong>Tab 2:</strong> Bấm <strong>3. Quét AI vs Human (%)</strong> để kiểm tra tỷ lệ Human tăng lên bao nhiêu, rồi sang <strong>Tab 1</strong> nghe &amp; tải về!</li>
+                  </ol>
+                </div>
+
+                <div className="card" style={{ marginBottom: 10 }}>
+                  <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
+                    <strong>{L("Kịch bản 2 — Khử Tạp Âm Nhựa Suno & Làm Ấm Analog (1 phút, giữ nguyên bài gốc)", "Workflow 2 — Suno De-Artifact & Analog Warmth Master (1 min)")}</strong>
+                    <button className="btn primary" onClick={() => setNav("mix_master")}>{L("Mở Tab 5 →", "Go to Tab 5 →")}</button>
+                  </div>
+                  <ol style={{ margin: "4px 0", paddingLeft: 20, lineHeight: 1.7, fontSize: 13 }}>
+                    <li><strong>Tab 1:</strong> Chọn bản gốc Suno cần làm sạch.</li>
+                    <li><strong>Tab 5 (Khử AI, Sửa &amp; Master):</strong> Chọn preset <code>★ Khử tạp âm Suno + Làm ấm Analog (-14 LUFS)</code> (hoặc <code>Ballad -16 LUFS</code>).</li>
+                    <li>Bấm <strong>Khử AI &amp; Master bản đang chọn</strong> → cắt tiếng rít kim loại dải 6–10.5kHz &amp; xì số &gt;16kHz, thêm độ ấm băng từ, chuẩn hóa -14 LUFS / 0 clip.</li>
+                    <li><strong>Tab 1:</strong> Bấm <strong>▶ Nghe thử</strong> so sánh A/B với bản gốc &amp; tải về.</li>
+                  </ol>
+                </div>
+
+                <div className="card">
+                  <div className="row" style={{ justifyContent: "space-between", marginBottom: 6 }}>
+                    <strong>{L("Kịch bản 3 — Sửa lỗi Vocal/Bass tự động bằng AI Producer Autopilot", "Workflow 3 — Automatic Vocal/Bass Repair via AI Producer Autopilot")}</strong>
+                    <button className="btn" onClick={() => setNav("analysis")}>{L("Mở Tab 2 →", "Go to Tab 2 →")}</button>
+                  </div>
+                  <ol style={{ margin: "4px 0", paddingLeft: 20, lineHeight: 1.7, fontSize: 13 }}>
+                    <li><strong>Tab 2:</strong> Bấm <strong>1. Phân tích Âm nhạc</strong> &amp; <strong>2. Kiểm định Nhạc lý</strong>.</li>
+                    <li><strong>Tab 3:</strong> Tách <code>Demucs 4-Stem</code> (Vocals, Drums, Bass, Other).</li>
+                    <li>Ở khung <strong>AI Producer Agent bên phải</strong> (chế độ <code>AUTOPILOT</code>): nhắn <em>&quot;Tự sửa lỗi vocal, bass và master bài này giúp mình&quot;</em> → AI tự chạy công cụ sửa trên stem &amp; xuất bản mới.</li>
+                    <li><em>(Nâng cao):</em> Muốn đắp thêm nhạc cụ thật (Piano/Strings) hoặc chỉnh tay sâu hơn → vào <strong>Tab 5</strong> bấm <strong>Mở thẳng trong REAPER</strong>.</li>
+                  </ol>
+                </div>
+              </div>
+
+              <div className="card">
+                <h4 style={{ marginTop: 0 }}>{L("Tóm tắt chức năng 7 Tab & Mẹo nhanh", "7-Tab Cheat Sheet & Quick Tips")}</h4>
+                <table>
+                  <thead><tr><th>Tab</th><th>{L("Chức năng chính", "Main Purpose")}</th><th>{L("Đi tới", "Go")}</th></tr></thead>
+                  <tbody>
+                    <tr><td><strong>1. Dự án &amp; Media</strong></td><td>Tạo dự án, nhập nhạc, nghe thử 1 chạm &amp; tải về tất cả các phiên bản</td><td><button className="btn" onClick={() => setNav("projects")}>Mở</button></td></tr>
+                    <tr><td><strong>2. Phân tích &amp; Nhạc lý</strong></td><td>Đo BPM, Key, Hợp âm, Bác sĩ Nhạc lý &amp; Quét tỷ lệ AI vs Human (%)</td><td><button className="btn" onClick={() => setNav("analysis")}>Mở</button></td></tr>
+                    <tr><td><strong>3. Tách Stem (AI)</strong></td><td>Tách Vocal/Beat siêu sạch (RoFormer) hoặc 4 đường nhạc cụ (Demucs)</td><td><button className="btn" onClick={() => setNav("stems")}>Mở</button></td></tr>
+                    <tr><td><strong>4. Thu âm &amp; Studio Vocal</strong></td><td>Lời chạy Karaoke, thu giọng thật, làm đẹp giọng &amp; ghép Beat 1 chạm</td><td><button className="btn" onClick={() => setNav("vocal")}>Mở</button></td></tr>
+                    <tr><td><strong>5. Khử AI, Sửa &amp; Master</strong></td><td>Khử tiếng nhựa AI, làm ấm Analog, Master -14/-16 LUFS &amp; mở REAPER</td><td><button className="btn" onClick={() => setNav("mix_master")}>Mở</button></td></tr>
+                    <tr><td><strong>6. Suno &amp; So sánh A/B</strong></td><td>So sánh điểm số/âm lượng giữa các bản &amp; tạo Prompt Suno chuẩn</td><td><button className="btn" onClick={() => setNav("suno")}>Mở</button></td></tr>
+                    <tr><td><strong>7. Cài đặt &amp; AI Models</strong></td><td>Kiểm tra sức khỏe Engine offline &amp; cấu hình API Key / Model AI</td><td><button className="btn" onClick={() => setNav("settings")}>Mở</button></td></tr>
+                  </tbody>
+                </table>
+                <div className="muted" style={{ fontSize: 12, marginTop: 10, lineHeight: 1.6 }}>
+                  <strong>Mẹo phòng thu nhanh:</strong> (1) Luôn đeo tai nghe khi thu âm để tiếng Beat không lọt vào micro. (2) Nếu thu xong nghe giọng bị trễ nhẹ so với nhạc, chỉnh <strong>Bù trễ micro</strong> sang <code>-60ms</code> đến <code>-100ms</code> rồi bấm Ghép Beat lại. (3) Dán lời gốc trước khi tạo Karaoke để không bị sai chính tả tiếng Việt.
+                </div>
               </div>
             </>
           )}
