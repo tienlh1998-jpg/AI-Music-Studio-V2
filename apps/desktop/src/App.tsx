@@ -40,6 +40,8 @@ export function App() {
 
   const [latestAnalysis, setLatestAnalysis] = useState<any | null>(null);
   const [theoryAudit, setTheoryAudit] = useState<any | null>(null);
+  const [aiDetect, setAiDetect] = useState<any | null>(null);
+  const [aiScanning, setAiScanning] = useState(false);
   const [theoryGenre, setTheoryGenre] = useState("pop");
   const [vocalAudit, setVocalAudit] = useState<any | null>(null);
   const [stemReport, setStemReport] = useState<any | null>(null);
@@ -209,6 +211,7 @@ export function App() {
       setActiveVersion((prev: any) => (prev && p.versions?.some((x: any) => x.id === prev.id) ? prev : p.versions?.[0] || null));
       setLatestAnalysis(an.find((a) => a.analysis_type === "music_intelligence") || null);
       setTheoryAudit(an.find((a) => a.analysis_type === "music_theory") || null);
+      setAiDetect(an.find((a) => a.analysis_type === "ai_detection") || null);
       setVocalAudit(an.find((a) => a.analysis_type === "vocal") || null);
       setStemReport(an.find((a) => a.analysis_type === "stem_separation") || null);
       setChatMessages(chatRes || []);
@@ -529,6 +532,20 @@ export function App() {
                       onClick={() => submitJob(`/projects/${activeProject.id}/theory-audit`, { audio_version_id: activeVersion.id, genre: theoryGenre })}>
                       {L("2. Kiểm định Nhạc lý", "2. Theory Audit")}
                     </button>
+                    <button className="btn primary" style={{ background: "#8b5cf6", borderColor: "#8b5cf6" }}
+                      disabled={!activeProject || !activeVersion || aiScanning}
+                      onClick={async () => {
+                        if (!api || !activeProject || !activeVersion) return;
+                        setAiScanning(true);
+                        try {
+                          const res = await api.post<any>(`/projects/${activeProject.id}/versions/${activeVersion.id}/detect-ai`, {});
+                          setAiDetect(res);
+                          setError(null);
+                        } catch (e: any) { setError(e.message); }
+                        finally { setAiScanning(false); }
+                      }}>
+                      {aiScanning ? L("Đang quét AI...", "Scanning AI...") : L("3. Quét AI vs Human (%)", "3. AI vs Human Scan")}
+                    </button>
                     <button className="btn" disabled={!latestAnalysis} onClick={handleExportMidi}>Export MIDI</button>
                   </div>
                 </div>
@@ -553,6 +570,59 @@ export function App() {
                   </div>
                 )}
               </div>
+
+              {aiDetect?.data && (
+                <div className="card" style={{ borderColor: aiDetect.data.ai_probability_pct >= 70 ? "var(--err)" : aiDetect.data.ai_probability_pct >= 35 ? "var(--warn)" : "var(--ok)" }}>
+                  <div className="row" style={{ justifyContent: "space-between", marginBottom: 8 }}>
+                    <div>
+                      <strong>{L("Kết quả Quét Dấu hiệu AI vs Human (SONICS SpecTTTra + Fakeprint)", "AI vs Human Signal Scan")}</strong>{" "}
+                      <span className={`badge ${aiDetect.data.ai_probability_pct >= 70 ? "err" : aiDetect.data.ai_probability_pct >= 35 ? "warn" : "ok"}`}>
+                        {aiDetect.data.verdict_vi}
+                      </span>
+                    </div>
+                    <span className="muted" style={{ fontSize: 12 }}>Model: {aiDetect.data.model} ({aiDetect.data.duration_s}s)</span>
+                  </div>
+                  <div className="grid-2" style={{ marginBottom: 10 }}>
+                    <div className="card">
+                      <div className="muted">AI Signal (SONICS Neural)</div>
+                      <h2 style={{ margin: "4px 0", color: aiDetect.data.ai_probability_pct >= 70 ? "var(--err)" : "var(--warn)" }}>
+                        {aiDetect.data.ai_probability_pct}% AI
+                      </h2>
+                      <div style={{ height: 10, background: "var(--bg)", borderRadius: 5, overflow: "hidden", display: "flex" }}>
+                        <div style={{ width: `${aiDetect.data.ai_probability_pct}%`, background: "#ef4444" }} />
+                        <div style={{ width: `${aiDetect.data.human_probability_pct}%`, background: "#10b981" }} />
+                      </div>
+                      <div className="row" style={{ justifyContent: "space-between", fontSize: 11.5, marginTop: 4 }}>
+                        <span style={{ color: "#ef4444" }}>AI: {aiDetect.data.ai_probability_pct}%</span>
+                        <span style={{ color: "#10b981" }}>Human: {aiDetect.data.human_probability_pct}%</span>
+                      </div>
+                    </div>
+                    <div className="card">
+                      <div className="muted">Spectral Fakeprint (Phổ tần 5–16kHz)</div>
+                      <h2 style={{ margin: "4px 0" }}>{aiDetect.data.spectral_fakeprint?.fakeprint_score_pct ?? "—"}%</h2>
+                      <div className="muted" style={{ fontSize: 11.5 }}>
+                        Periodicity: {aiDetect.data.spectral_fakeprint?.periodicity_index ?? "—"} | HF Fizz (&gt;14kHz): {aiDetect.data.spectral_fakeprint?.hf_fizz_ratio_db ?? "—"} dB
+                      </div>
+                      {(aiDetect.data.spectral_fakeprint?.notes || []).map((n: string, i: number) => (
+                        <div key={i} className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>• {n}</div>
+                      ))}
+                    </div>
+                  </div>
+                  {(aiDetect.data.timeline || []).length > 0 && (
+                    <div style={{ marginBottom: 8 }}>
+                      <div className="muted" style={{ fontSize: 11.5, marginBottom: 4 }}>{L("Chi tiết từng đoạn thời gian:", "Segment Timeline:")}</div>
+                      {aiDetect.data.timeline.map((seg: any, idx: number) => (
+                        <div key={idx} className="row" style={{ justifyContent: "space-between", padding: "4px 0", borderBottom: "1px solid var(--border)", fontSize: 12 }}>
+                          <span>{seg.start_s}s – {seg.end_s}s</span>
+                          <span><strong>{seg.ai_pct}% AI</strong> / <span style={{ color: "var(--ok)" }}>{seg.human_pct}% Human</span></span>
+                          <button className="btn" onClick={() => seekAndPlay(seg.start_s, true)}>{L("Nghe đoạn này", "Audition")}</button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="muted" style={{ fontSize: 11 }}>{aiDetect.data.disclaimer}</div>
+                </div>
+              )}
 
               {theoryAudit && (
                 <div className="card">

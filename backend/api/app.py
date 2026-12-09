@@ -503,6 +503,41 @@ def create_app(
                     "genre": req.genre, "force": req.force},
         )
 
+    @app.post("/projects/{project_id}/versions/{version_id}/detect-ai", dependencies=[Depends(require_auth)])
+    def detect_ai_for_version(project_id: str, version_id: str, force: bool = False) -> dict[str, Any]:
+        from backend.core.utils import new_id, stable_hash
+        from engines.ai_detector import ENGINE_ID, ENGINE_VERSION, detect_ai_music
+
+        p = pm.get(project_id)
+        v = p.get_version(version_id)
+        ck = stable_hash({"sha": v.get("sha256"), "engine": ENGINE_ID, "ver": ENGINE_VERSION})
+        if not force:
+            cached = p.cached_analysis(ck)
+            if cached:
+                return cached
+        audio_p = p.path(v["relative_path"])
+        try:
+            res = detect_ai_music(audio_p, threads=int(settings.get("cpu_threads", 8)))
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"AI Music Detector error: {exc}")
+        record = {
+            "id": new_id("an_"),
+            "audio_version_id": version_id,
+            "analysis_type": "ai_detection",
+            "engine_id": ENGINE_ID,
+            "engine_version": ENGINE_VERSION,
+            "model_version": str(res.get("model") or ""),
+            "config": {},
+            "input_hash": str(v.get("sha256") or ""),
+            "cache_key": ck,
+            "duration_s": float(res.get("duration_s") or 0.0),
+            "confidence": None,
+            "warnings": [],
+            "data": res,
+        }
+        p.store_analysis(record)
+        return record
+
     @app.post("/projects/{project_id}/vocal-audit", status_code=202, dependencies=[Depends(require_auth)])
     def start_vocal_audit(project_id: str, req: VocalAuditReq) -> dict[str, Any]:
         pm.get(project_id).get_version(req.audio_version_id)

@@ -344,4 +344,19 @@ def build_default_registry() -> EngineRegistry:
         enabled=False,
         health_check=_check_reaper,
     ))
+    reg.register(EngineSpec(
+        engine_id="detect.ai_music_sonics",
+        name="SONICS SpecTTTra + Spectral Fakeprint AI Music Detector",
+        version="0.1.0",
+        capabilities=["ai_music_detection", "spectral_fakeprint"],
+        input_schema="AudioVersion",
+        output_schema="AnalysisResult[ai_detection]",
+        hardware_requirements="CPU (PyTorch)",
+        runtime_requirements="Python 3.12 (envs/separation), sonics, timm",
+        supported_platforms=["win32", "linux", "darwin"],
+        code_license="MIT",
+        model_weight_license="MIT (awsaf49/sonics-spectttra-alpha-120s)",
+        runtime_env="envs/separation",
+        health_check=_check_env_python("envs/separation", "sonics"),
+    ))
     return reg
