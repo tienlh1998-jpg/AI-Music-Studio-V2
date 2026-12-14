@@ -65,6 +65,8 @@ export function App() {
   const [masterPreset, setMasterPreset] = useState("suno_de_artifact_warm_-14");
   const [dspReport, setDspReport] = useState<any | null>(null);
   const [repairMsg, setRepairMsg] = useState<string | null>(null);
+  const [mastering, setMastering] = useState(false);
+  const [lastMasteredVersion, setLastMasteredVersion] = useState<any | null>(null);
 
   // AI Producer Multi-turn Chat
   const [agentMode, setAgentMode] = useState<"advisor" | "copilot" | "autopilot">("autopilot");
@@ -286,6 +288,9 @@ export function App() {
     if (!api || !activeProject) return;
     const orig = (activeProject.versions || []).find((v: any) => v.read_only) || activeVersion;
     if (!orig) return;
+    setMastering(true);
+    setLastMasteredVersion(null);
+    setRepairMsg(L("Đang sửa lỗi, ghép lại các stem gốc & chạy Master (chờ ~15–30 giây)...", "Repairing stems, remixing & mastering (~15-30s)..."));
     try {
       const res = await api.post<any>(`/projects/${activeProject.id}/repair-and-remix`, {
         source_version_id: orig.id,
@@ -294,22 +299,47 @@ export function App() {
         export_format: "mp3",
       });
       setDspReport({ before: res.remix_report.before_master, after: res.remix_report.after_master });
-      setRepairMsg(`Created '${res.version.label}' (${res.remix_report.after_master.integrated_lufs} LUFS, True Peak ${res.remix_report.after_master.true_peak_dbtp} dBTP)`);
+      setLastMasteredVersion(res.version);
+      setRepairMsg(L(
+        `✅ Hoàn tất! Đã xuất '${res.version.label}' (${res.remix_report.after_master.integrated_lufs} LUFS, True Peak ${res.remix_report.after_master.true_peak_dbtp} dBTP, Clip ${res.remix_report.after_master.clipped_samples})`,
+        `✅ Done! Created '${res.version.label}' (${res.remix_report.after_master.integrated_lufs} LUFS, True Peak ${res.remix_report.after_master.true_peak_dbtp} dBTP)`,
+      ));
       await openProject(activeProject.id);
       setActiveVersion(res.version);
-    } catch (e: any) { setError(e.message); }
+      setError(null);
+    } catch (e: any) {
+      setError(e.message);
+      setRepairMsg(null);
+    } finally {
+      setMastering(false);
+    }
   };
 
   const handleRenderMaster = async () => {
     if (!api || !activeProject || !activeVersion) return;
+    setMastering(true);
+    setLastMasteredVersion(null);
+    setRepairMsg(L(`Đang chạy '${masterPreset}' trên '${activeVersion.asset_name}' (chờ ~15–30 giây)...`, `Running '${masterPreset}' on '${activeVersion.asset_name}' (~15-30s)...`));
     try {
       const res = await api.post<any>(`/projects/${activeProject.id}/versions/${activeVersion.id}/master`, {
         preset: masterPreset, label: masterPreset, export_format: "mp3",
       });
       setDspReport(res.dsp_report);
+      setLastMasteredVersion(res.version);
+      const af = res.dsp_report?.after;
+      setRepairMsg(L(
+        `✅ Hoàn tất! Đã tạo bản mới '${res.version.label}' (${af?.integrated_lufs} LUFS, True Peak ${af?.true_peak_dbtp} dBTP, Clip ${af?.clipped_samples})`,
+        `✅ Done! Created '${res.version.label}' (${af?.integrated_lufs} LUFS, True Peak ${af?.true_peak_dbtp} dBTP)`,
+      ));
       await openProject(activeProject.id);
       setActiveVersion(res.version);
-    } catch (e: any) { setError(e.message); }
+      setError(null);
+    } catch (e: any) {
+      setError(e.message);
+      setRepairMsg(null);
+    } finally {
+      setMastering(false);
+    }
   };
 
   const handleApplyTrimEdit = async () => {
@@ -875,14 +905,33 @@ export function App() {
                     <option value="ballad_dynamic_-16">Ballad Dynamic (-16 LUFS)</option>
                     <option value="vocal_clean_mix">Vocal Clean Mix</option>
                   </select>
-                  <button className="btn primary" disabled={!activeProject || !activeVersion} onClick={handleRenderMaster}>
-                    {L("Khử AI & Master bản đang chọn", "De-Artifact & Master Track")}
+                  <button className="btn primary" disabled={!activeProject || !activeVersion || mastering} onClick={handleRenderMaster}>
+                    {mastering ? L("⏳ Đang khử AI & Master...", "⏳ Processing...") : L("Khử AI & Master bản đang chọn", "De-Artifact & Master Track")}
                   </button>
-                  <button className="btn primary" disabled={!activeProject || stemsList.length === 0} onClick={handleAutoRepairRemix}>
-                    {L("Sửa lỗi + Re-Mix 4 Stems gốc + Master", "Repair & Re-Mix 4 Stems + Master")}
+                  <button className="btn primary" disabled={!activeProject || stemsList.length === 0 || mastering} onClick={handleAutoRepairRemix}>
+                    {mastering ? L("⏳ Đang xử lý...", "⏳ Processing...") : L("Sửa lỗi + Re-Mix 4 Stems gốc + Master", "Repair & Re-Mix 4 Stems + Master")}
                   </button>
                 </div>
-                {repairMsg && <div style={{ color: "var(--ok)", marginBottom: 8 }}>{repairMsg}</div>}
+                {mastering && (
+                  <div className="card" style={{ borderColor: "var(--warn)", marginBottom: 8 }}>
+                    <div className="row" style={{ gap: 8 }}>
+                      <span className="badge warn">{L("Đang chạy", "Running")}</span>
+                      <span>{repairMsg}</span>
+                    </div>
+                  </div>
+                )}
+                {!mastering && repairMsg && (
+                  <div className="card" style={{ borderColor: "var(--ok)", marginBottom: 8 }}>
+                    <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                      <span style={{ color: "var(--ok)", fontWeight: 600 }}>{repairMsg}</span>
+                      {lastMasteredVersion && (
+                        <button className="btn primary" onClick={() => playVersionNow(lastMasteredVersion)}>
+                          ▶ {L("Nghe thử ngay", "Play Now")}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
                 {dspReport && (
                   <div className="grid-2">
                     <div className="card">
