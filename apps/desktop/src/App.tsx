@@ -393,10 +393,32 @@ export function App() {
     <div className="shell">
       {/* TOP BAR */}
       <header className="topbar">
-        <div className="row">
+        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           <strong>AMS V2 Pro</strong>
           <span className="muted">|</span>
           <span>{activeProject ? activeProject.name : L("Trạm Phân Tích & Phối Khí Âm Nhạc", "Music Intelligence & Re-Production Studio")}</span>
+          {activeProject && (activeProject.versions || []).length > 0 && (
+            <>
+              <span className="muted">›</span>
+              <label className="row" style={{ gap: 5, fontSize: 12 }}>
+                <span className="badge ok" style={{ fontWeight: 600 }}>{L("File đang chọn:", "Active File:")}</span>
+                <select
+                  value={activeVersion?.id || ""}
+                  onChange={(e) => {
+                    const found = (activeProject.versions || []).find((v: any) => v.id === e.target.value);
+                    if (found) setActiveVersion(found);
+                  }}
+                  style={{ maxWidth: 320, borderColor: "var(--accent)", fontWeight: 600 }}
+                >
+                  {(activeProject.versions || []).map((v: any) => (
+                    <option key={v.id} value={v.id}>
+                      {v.read_only ? "★ [Gốc] " : ""}{v.asset_name} ({v.label})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
           <span className={`badge ${backendOk ? "ok" : "err"}`}>{backendOk ? "Local-first" : "Offline"}</span>
         </div>
         <div className="row">
@@ -479,17 +501,23 @@ export function App() {
                         const isCur = activeVersion?.id === v.id;
                         const dlHref = api ? api.audioUrl(activeProject.id, v.id) : "#";
                         return (
-                          <tr key={v.id} style={isCur ? { background: "var(--accent-dim)" } : undefined}>
+                          <tr
+                            key={v.id}
+                            onClick={() => setActiveVersion(v)}
+                            style={{ cursor: "pointer", ...(isCur ? { background: "var(--accent-dim)" } : {}) }}
+                          >
                             <td>
                               <strong>{v.asset_name}</strong> <span className="muted">({v.label})</span>{" "}
-                              {isCur && <span className="badge ok">{playing ? L("Đang phát", "Playing") : L("Đang chọn", "Loaded")}</span>}
+                              {isCur && <span className="badge ok">{playing ? L("Đang phát", "Playing") : L("Đang chọn", "Selected")}</span>}
                             </td>
                             <td>{v.sample_rate}Hz / {v.channels}ch</td>
                             <td>{Number(v.duration_s || 0).toFixed(1)}s</td>
                             <td>{v.read_only ? <span className="badge ok">Original</span> : <span className="badge">Derived</span>}</td>
-                            <td className="row">
+                            <td className="row" onClick={(e) => e.stopPropagation()}>
+                              <button className={`btn ${isCur ? "primary" : ""}`} onClick={() => setActiveVersion(v)}>
+                                {isCur ? L("✓ Đang chọn", "✓ Selected") : L("Chọn làm việc", "Select")}
+                              </button>
                               <button className="btn primary" onClick={() => playVersionNow(v)}>{L("▶ Nghe thử", "▶ Play")}</button>
-                              <button className="btn" onClick={() => { setActiveVersion(v); setNav("analysis"); }}>{L("Phân tích", "Analyze")}</button>
                               <a className="btn" href={dlHref} download={`${v.label || v.id}.${v.codec === "MP3" ? "mp3" : "wav"}`} style={{ textDecoration: "none" }}>
                                 {L("⬇ Tải về", "⬇ Save")}
                               </a>
