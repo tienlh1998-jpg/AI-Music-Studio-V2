@@ -553,7 +553,7 @@ def create_app(
             return jm.submit(
                 "separation.roformer",
                 params={"project_id": project_id, "audio_version_id": req.audio_version_id,
-                        "model": req.model or "model_mel_band_roformer_ep_3005_sdr_11.4360.ckpt",
+                        "model": req.model or "Kim_Vocal_2.onnx",
                         "threads": int(settings.get("cpu_threads", 8))},
             )
         return jm.submit(

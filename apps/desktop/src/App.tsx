@@ -661,7 +661,7 @@ export function App() {
                 <h3 style={{ margin: 0 }}>{L("Tách Stem Siêu Sạch (RoFormer & Demucs)", "Stem Separation Studio")}</h3>
                 <div className="row">
                   <select value={sepEngine} onChange={(e) => setSepEngine(e.target.value as any)}>
-                    <option value="roformer">Kim Mel-Band RoFormer (MIT — Vocal siêu sạch)</option>
+                    <option value="roformer">Kim Vocal 2 ONNX (Vocal &amp; Beat không lời siêu sạch — Nhanh trên CPU)</option>
                     <option value="demucs">Demucs 4-Stem (Vocals, Drums, Bass, Other)</option>
                   </select>
                   <button className="btn primary" disabled={!activeProject || !activeVersion || !!activeJob}

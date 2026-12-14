@@ -115,12 +115,13 @@ def run_demucs_separation(
         [str(py), str(worker), "--input", str(input_path), "--out-dir", str(out_dir),
          "--model", model, "--threads", str(threads)],
         stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
         text=True,
         env=env,
     )
 
     result_payload: dict[str, Any] | None = None
+    tail_logs: list[str] = []
     assert proc.stdout is not None
     try:
         for line in proc.stdout:
@@ -133,6 +134,9 @@ def run_demucs_separation(
             try:
                 evt = json.loads(line)
             except json.JSONDecodeError:
+                tail_logs.append(line)
+                if len(tail_logs) > 25:
+                    tail_logs.pop(0)
                 continue
             if evt.get("event") == "progress":
                 progress(float(evt.get("progress", 0.0)), str(evt.get("message", "")))
@@ -140,8 +144,8 @@ def run_demucs_separation(
                 result_payload = evt
         ret = proc.wait()
         if ret != 0:
-            err = proc.stderr.read() if proc.stderr else ""
-            raise RuntimeError(f"Demucs worker failed (exit {ret}): {err.strip()[-400:]}")
+            err = "\n".join(tail_logs)
+            raise RuntimeError(f"Demucs worker failed (exit {ret}): {err[-400:]}")
     finally:
         if proc.poll() is None:
             proc.terminate()
@@ -167,7 +171,7 @@ def run_demucs_separation(
 def run_roformer_vocal_separation(
     input_path: Path,
     out_dir: Path,
-    model: str = "model_mel_band_roformer_ep_3005_sdr_11.4360.ckpt",
+    model: str = "Kim_Vocal_2.onnx",
     threads: int = 8,
     progress: Progress = _noop,
     is_cancelled: Callable[[], bool] | None = None,
@@ -182,11 +186,20 @@ def run_roformer_vocal_separation(
     env["MKL_NUM_THREADS"] = str(max(1, threads))
 
     t0 = time.perf_counter()
+    model_dir = REPO_ROOT / "models" / "roformer"
     proc = subprocess.Popen(
-        [str(py), str(worker), "--input", str(input_path), "--out-dir", str(out_dir), "--model", model],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+        [
+            str(py), str(worker),
+            "--input", str(input_path),
+            "--out-dir", str(out_dir),
+            "--model", model,
+            "--model-dir", str(model_dir),
+            "--threads", str(max(1, threads)),
+        ],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env,
     )
     result_payload: dict[str, Any] | None = None
+    tail_logs: list[str] = []
     assert proc.stdout is not None
     try:
         for line in proc.stdout:
@@ -199,6 +212,9 @@ def run_roformer_vocal_separation(
             try:
                 evt = json.loads(line)
             except json.JSONDecodeError:
+                tail_logs.append(line)
+                if len(tail_logs) > 25:
+                    tail_logs.pop(0)
                 continue
             if evt.get("event") == "progress":
                 progress(float(evt.get("progress", 0.0)), str(evt.get("message", "")))
@@ -206,8 +222,8 @@ def run_roformer_vocal_separation(
                 result_payload = evt
         ret = proc.wait()
         if ret != 0:
-            err = proc.stderr.read() if proc.stderr else ""
-            raise RuntimeError(f"RoFormer worker failed (exit {ret}): {err.strip()[-400:]}")
+            err = "\n".join(tail_logs)
+            raise RuntimeError(f"RoFormer worker failed (exit {ret}): {err[-400:]}")
     finally:
         if proc.poll() is None:
             proc.terminate()
